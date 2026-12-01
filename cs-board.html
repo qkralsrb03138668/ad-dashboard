@@ -113,7 +113,9 @@ async function load(){
   }catch(e){ err='불러오기 실패 ('+e.message+') — 10초 뒤 다시 시도'; }
   render();
 }
-load(); setInterval(load,10e3);
+// 2026-12-01 사용자 요청: 상황판 정지 — 서버를 부르지 않는다. 다시 켜려면 아래 세 줄을 load(); setInterval(load,10e3); 로 되돌리고 cs-tracker.user.js의 CS_BOARD_OFF를 false로
+document.querySelector('#app').innerHTML='<p class="sub">상황판은 2026-12-01부터 정지했어요. 숫자 수집과 새로고침을 하지 않아요.</p>';
+document.querySelector('#sub').textContent='정지됨'; document.querySelector('#help').style.display='none';
 </script>
 </main>
 </body>

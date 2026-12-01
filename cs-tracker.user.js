@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CS 상황판 자동 실행 (다나로브)
 // @namespace    danarobe-cs
-// @version      18
+// @version      19
 // @description  CS 상황판 숫자·처리 기록 자동 수집(수집 PC 한 대) + 카카오 채팅창·네이버 고객문의 답변 후보 패널(상담원 PC)
 // @match        https://business.kakao.com/*
 // @match        https://admin.pay.naver.com/front/m/v2/customer/inquiry*
@@ -40,7 +40,8 @@ function qaPairs(logs,user,chatId,since){   /* logs = 카카오 채팅 기록(�
     var bot=x.type!==1||AUTO.test(t)||(x.send_at-lastC<3000&&!hb.length);if(!bot&&cb.length)hb.push(t)});
   if(hb.length)done();return out}
 
-var CS_VER=18;   /* @version과 같게 — 상황판 상태에 남아서 어느 버전이 수집 중인지 보임 */
+var CS_BOARD_OFF=true;   /* 2026-12-01 사용자 요청: 상황판을 안 써서 수집 정지(서버 호출 한도 초과 원인). false로 바꾸고 @version을 올리면 다시 수집 — 답변 패널은 이 값과 무관 */
+var CS_VER=19;   /* @version과 같게 — 상황판 상태에 남아서 어느 버전이 수집 중인지 보임 */
 /* ── 네이버페이센터 고객문의 API (2026-10-01 diag로 확인) ──
    목록 GET /front-api/m/v2/inquiry/list?searchStartYmdt=…&searchEndYmdt=…(+페이지) → body.totalNewInquiry(미답변 수), body.pageResult.content[{inquiryNo, inquiryCategoryName, title, lastInquiryDate, lastInquiryCommentDate…}]
    상세 GET /front-api/m/v2/inquiry/{inquiryNo}/detail → body.comments[{inquiryCommentType, answererTypeCode, content, registrationDate}]
@@ -87,6 +88,7 @@ async function nvCrawl(C,F,cfg){   /* 페이지 이름을 알면 50개(또는 10
   csPost(C,F,{action:'diag',src:'naver',kind:'crawl',url:'',html:'pairs '+n+(cfg.p?' (페이지)':' (하루씩) 10건 넘은 날 '+over.length+': '+over.slice(0,30).join(' '))+'\ntypes '+JSON.stringify(types)})}
 
 function tracker(C,F){
+  if(CS_BOARD_OFF)return;
   if(window.__csBoard){alert('CS 상황판: 이미 켜져 있어요. 이 탭은 그대로 열어두세요.');return}
   var h=location.hostname,src=/kakao\.com$/.test(h)?'kakao':/naver\.com$/.test(h)?'naver':'';
   if(!src){alert('CS 상황판: 카카오 채팅 화면이나 네이버페이센터 고객문의관리 화면에서 눌러주세요.');return}
@@ -402,7 +404,7 @@ if(typeof GM_info!=='undefined')(function(){
     if(kakao&&/\/chats\/\d+/.test(p)){clearInterval(t);var c=code();if(c)panel(c,F);return}
     if(!(kakao?/\/channel\/_[A-Za-z0-9]+\/chats\/?$/.test(p):/조회하기/.test(document.body.innerText)))return;
     clearInterval(t);
-    if(!kakao){var cd=code();if(cd){naverDiag(cd,F);naverPanel(cd,F);nvProbe(cd,F)}}
+    if(!kakao){var cd=code();if(cd){naverPanel(cd,F);if(!CS_BOARD_OFF){naverDiag(cd,F);nvProbe(cd,F)}}}
     var c2=code();if(c2)tracker(c2,F);   /* 2026-10-01: 'PC에서 모을까요?' 질문 없앰 — 카카오·네이버 모두 클릭 없이 데이터로 세서 어느 PC든 괜찮고, 여러 곳이면 lease로 한 곳만 */
   },3000);
 })();

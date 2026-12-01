@@ -31,7 +31,7 @@ td.sum{font-weight:700} tr.today td{background:color-mix(in srgb,var(--accent) 7
 <body>
 <main>
 <h1>CS 처리 기록</h1>
-<p class="sub"><a href="cs-board.html">← CS 진행상황</a> · 매일 자동으로 쌓임 (카카오·네이버 상황판 북마크가 켜져 있는 동안)</p>
+<p class="sub"><a href="cs-board.html">← CS 진행상황</a> · 2026-12-01부터 수집 정지 — 그 전까지의 기록만 보여요</p>
 <div id="app"></div>
 <p class="note">
   <b>카카오</b> = 그날 새로 시작된 상담 수, 담당자별: 담당자가 없다가 지정된 채팅 + 전날 끝에 답해 둔 채팅에 고객이 다시 문의한 채팅(붙어 있는 담당자). 전날 고객 말에 답 못 하고 넘어온 채팅은 이어서 상담해도 전날 기록으로 끝. 상황판 카카오 탭이 꺼져 있던 동안의 변화는 못 잡아요.<br>
@@ -76,7 +76,7 @@ async function load(){
   }catch(e){ err='불러오기 실패 ('+e.message+')'; }
   render();
 }
-load(); setInterval(load,60e3);
+load();   // 2026-12-01: 수집을 멈춰서 1분마다 다시 받지 않는다 (열 때 한 번만)
 </script>
 </main>
 </body>
