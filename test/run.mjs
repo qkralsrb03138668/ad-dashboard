@@ -1070,6 +1070,16 @@ test('bydateOnPlan: 소재 꺼짐 → 소재만 · 세트 꺼짐 → 세트(같�
   assert.ok(f({ ...A, effective_status: 'CAMPAIGN_PAUSED' }, []).block); assert.ok(f({ ...A, effective_status: 'DISAPPROVED' }, []).block); assert.ok(f({ ...A, effective_status: '' }, []).block);
 });
 
+test('재테스트 후보: 상품 목록(체크한 것 먼저·켜짐/꺼짐 수·소재 없는 체크 상품 유지) · 상품 소재 ROAS순 · 저장 안 된 변경 얹기', () => {
+  const mk = (id, set, st, roas, d) => ({ id, adset_name: set, st, roas, spend: 100, reg_date: d });
+  const flat = [mk('1', '가 코트_P1_x_30_261101', 'off', 2, '2026-11-01'), mk('2', '가 코트_R1_x_30_261110', 'live', 5, '2026-11-10'), mk('3', '나 니트_P1_x_30_261120', 'off', null, '2026-11-20')];
+  const P = g('bydateRtProducts')(flat, { '가 코트': { at: 'x' }, '없는 상품': { at: 'x' } });
+  assert.equal(P.map(p => `${p.name}:${p.on}/${p.off}:${p.picked ? 1 : 0}`).join(' | '), '가 코트:1/1:1 | 없는 상품:0/0:1 | 나 니트:0/1:0');
+  assert.equal(g('bydateRtRows')(flat, '가 코트').map(r => r.id).join(','), '2,1');
+  const A = g('bydateRtApply')({ a: { at: '1' }, b: { at: '1' } }, new Map([['b', false], ['c', true]]));
+  assert.equal(Object.keys(A).sort().join(','), 'a,c');
+});
+
 console.log(`\n모두 통과 (${n}개)`);
 
 function loadSource() {

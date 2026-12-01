@@ -345,7 +345,8 @@ async function mycreMakerSet(id, key) {
    60일보다 앞을 고르면 그때만 since=시작일로 따로 받는다 (느림). 숫자 = 업로드한 날부터 오늘까지 누적.
    같은 소재가 여러 세트에 묶여 온 것(sets)은 광고마다 한 줄로 푼다. 서버 규칙상 60일 넘게 지나고 꺼진 광고는 오지 않는다 */
 const bydate = { data: null, loading: false, err: '', thumbs: {}, asked: new Set(), customOpen: false,
-  sort: 'upload', range: { preset: 'last_30d' }, stf: '' };   // stf = 상태로 거르기 ('' = 전체)   // 기본 = 업로드순 · 최근 30일 (2026-10-27 사용자 요청 — 저장 안 함, 페이지를 열 때마다 이 값)
+  sort: 'upload', range: { preset: 'last_30d' }, stf: '',
+  view: 'date', rt: { saved: null, ver: null, pend: new Map(), loading: false, err: '', q: '' } };   // view = 'date' 업로드 날짜별 | 'retest' 재테스트 후보 · rt.saved = 서버에 저장된 후보 { 상품명: { at } } · rt.pend = 아직 저장 안 된 체크 변경   // stf = 상태로 거르기 ('' = 전체)   // 기본 = 업로드순 · 최근 30일 (2026-10-27 사용자 요청 — 저장 안 함, 페이지를 열 때마다 이 값)
 const BD_PRESETS = { today: ['오늘', 0], yesterday: ['어제', 1], last_7d: ['최근 7일', 6], last_14d: ['최근 14일', 13], last_30d: ['최근 30일', 29] };   // 업로드 날짜라 오늘도 포함
 const BD_ST = { live: ['badge-green', '활성'], eval: ['badge-blue', '테스트중'], off: ['badge-red', '꺼짐'] };   // 상태 (2026-10-27 사용자): 꺼진 건 꺼짐 → 세트명에 test면 테스트중 → 나머지 켜진 건 활성
 const BD_SORTS = { upload: '업로드순', product: '상품순', purchases: '구매 많은 순', roas: 'ROAS 높은 순', spend: '지출 많은 순' };
@@ -407,6 +408,54 @@ function bydateOn(id) {
     toast('켰어요 — Meta 반영·검토에 1~2분 걸릴 수 있어요'); renderBydate();
   });
 }
+/* 재테스트 후보 (2026-12-01 사용자 요청) — 그때는 성과가 안 나와 꺼졌지만(날씨·가격·시즌) 다시 돌려 볼 상품을 MD·마케터가 체크해 두는 보기.
+   상품을 체크하면 그 상품으로 최근 테스트한 소재(받아둔 60일 · 켜짐·꺼짐 전부 · 아우터만이 아니라 모든 상품)가 성적순으로 나온다. 업로드 날짜 구간과 무관.
+   체크한 상품은 팀 공유 — shared_state 'retest_products' { items: { 상품명: { at } } }. 저장 실패해도 화면엔 남기고(rt.pend) '다시 저장'을 띄운다 */
+const bydateRtItems = () => { const T = bydate.rt; return T.saved ? bydateRtApply(T.saved, T.pend) : null; };
+function bydateRtApply(saved, pend) {   // 순수 — 저장본에 아직 저장 안 된 체크 변경(이름 → 넣기 true / 빼기 false)을 얹는다
+  const o = { ...saved }; for (const [name, want] of pend) { if (want) o[name] = o[name] || { at: todayStr(0) }; else delete o[name]; } return o;
+}
+function bydateRtProducts(flat, items) {   // 순수 — 상품 목록 [{ name, n, on, off, last, picked }] : 체크한 것 먼저 → 최근에 올린 상품 먼저. 체크했는데 받아둔 소재가 없는 상품도 남긴다
+  const M = new Map();
+  for (const r of flat) { const k = admgrProductOf(r), o = M.get(k) || M.set(k, { name: k, n: 0, on: 0, off: 0, last: '', picked: !!items[k] }).get(k); o.n++; r.st === 'off' ? o.off++ : o.on++; if ((r.reg_date || '') > o.last) o.last = r.reg_date || ''; }
+  for (const k of Object.keys(items)) if (!M.has(k)) M.set(k, { name: k, n: 0, on: 0, off: 0, last: '', picked: true });
+  return [...M.values()].sort((x, y) => y.picked - x.picked || (y.last > x.last ? 1 : y.last < x.last ? -1 : 0) || x.name.localeCompare(y.name, 'ko'));
+}
+const bydateRtRows = (flat, name) => flat.filter(r => admgrProductOf(r) === name).sort((x, y) => (y.roas ?? -1) - (x.roas ?? -1) || (y.spend || 0) - (x.spend || 0));   // 한 상품의 소재 — ROAS 높은 순
+function bydateRtListHtml(flat) {
+  const T = bydate.rt, items = bydateRtItems(), nz = s => String(s).normalize('NFC').toLowerCase().replace(/\s+/g, ''), q = nz(T.q);
+  const L = bydateRtProducts(flat, items || {}).filter(p => !q || nz(p.name).includes(q));
+  return L.length ? L.map(p => `<label class="${p.picked ? 'on' : ''}"><input type="checkbox" ${p.picked ? 'checked' : ''} ${items ? '' : 'disabled'} data-p="${esc(p.name)}" onchange="bydateRtToggle(this.dataset.p)" /><b>${esc(p.name)}</b><span>${p.n ? `켜짐 ${p.on} · 꺼짐 ${p.off} · ${fmtMD(p.last)}` : '최근 소재 없음'}</span></label>`).join('')
+    : `<div class="bd-rt-none">${T.q ? '검색된 상품이 없어요' : '받아둔 소재가 없어요'}</div>`;
+}
+function bydateRtQ(v) { bydate.rt.q = v; const el = $('bd-rt-list'); if (el) el.innerHTML = bydateRtListHtml(bydate.flat || []); }   // 검색은 목록만 다시 그린다 (입력칸 포커스 유지)
+function bydateView(v) { bydate.view = v; renderBydate(); }
+async function bydateRtLoad() {
+  const T = bydate.rt; if (T.loading) return; T.loading = true; T.err = ''; renderBydate();
+  try { const r = await sbCall('client-log', { action: 'state_get', key: 'retest_products' }); T.saved = (r && r.data && r.data.items) || {}; T.ver = (r && r.ver) || null; }
+  catch (e) { T.err = e.message; }
+  T.loading = false; renderBydate();
+}
+async function bydateRtSave() {   // 안 저장된 변경을 서버에 — 그 사이 다른 사람이 바꿨으면(conflict) 최신본에 내 변경을 얹어 한 번 더
+  const T = bydate.rt; if (!T.saved || !T.pend.size || T.saving) return; T.saving = true;
+  const sent = new Map(T.pend);
+  try {
+    for (let i = 0; ; i++) {
+      const items = bydateRtApply(T.saved, sent), r = await sbCall('client-log', { action: 'state_set' }, { key: 'retest_products', base: T.ver, data: { items } });
+      if (r && r.conflict) { if (i) throw new Error('다른 사람이 동시에 바꾸고 있어요'); T.saved = (r.data && r.data.items) || {}; T.ver = r.ver || null; continue; }
+      T.saved = items; T.ver = (r && r.ver) || T.ver; break;
+    }
+    for (const [k, v] of sent) if (T.pend.get(k) === v) T.pend.delete(k);   // 보내는 동안 또 바꾼 건 남겨 둔다
+    T.saveErr = '';
+  } catch (e) { T.saveErr = e.message; toast('재테스트 후보 저장 실패: ' + e.message); }
+  T.saving = false; renderBydate();
+  if (!T.saveErr && T.pend.size) bydateRtSave();
+}
+function bydateRtToggle(name) {
+  const T = bydate.rt, items = bydateRtItems(); if (!items || !name) return;
+  const want = !items[name]; if (!!T.saved[name] === want) T.pend.delete(name); else T.pend.set(name, want);
+  renderBydate(); bydateRtSave();
+}
 function bydateSort(k) { bydate.sort = k; renderBydate(); }
 function bydateStf(k) { bydate.stf = k; renderBydate(); }
 async function bydateThumbs(rows) {   // 썸네일 — 세트 100개씩 차례로 (다 받을 때까지 그릴 때마다 다음 묶음)
@@ -422,11 +471,15 @@ function renderBydate() {
   if (!bydate.data && !bydate.loading && !bydate.err) { bydateFetch(); return; }
   if (!bydate.wst && typeof admgrWriteInit === 'function' && typeof admgr === 'object' && !admgr.write.st) { bydate.wst = true; admgrWriteInit().then(() => renderBydate()); }   // [켜기] 권한 확인 — 한 번만
   const rg = bydate.range, [from, to] = bydateSpan();
+  const RT = bydate.rt, retest = bydate.view === 'retest', rtItems = bydateRtItems(), nPick = rtItems ? Object.keys(rtItems).length : 0;
+  if (!RT.saved && !RT.loading && !RT.err && admgrCfg()) { setTimeout(() => bydateRtLoad(), 0); }   // 후보 목록 — 처음 한 번
+  const refresh = `<button class="filter-tab" onclick="bydateFetch(true)" ${bydate.loading ? 'disabled' : ''} title="지금 Meta에서 새로 받아와요"><i class="fa-solid ${bydate.loading ? 'fa-spinner fa-spin' : 'fa-rotate'}"></i> 새로고침</button>`;
+  const viewBar = `<div class="my-period"><b class="bd-lbl">보기</b><span class="ag-seg"><button class="${retest ? '' : 'on'}" onclick="bydateView('date')">업로드 날짜별</button><button class="${retest ? 'on' : ''}" onclick="bydateView('retest')" title="다시 돌려 볼 상품을 체크해 두고, 그 상품으로 테스트한 소재를 한 번에 봐요">재테스트 후보${nPick ? ' ' + nPick : ''}</button></span>${retest ? refresh : ''}</div>`;
   const pbtn = (k, label) => `<button class="${rg.preset === k ? 'on' : ''}" onclick="bydateRangeSet('${k}')" ${bydate.loading ? 'disabled' : ''}>${label}</button>`;
-  const head = `<div class="my-period"><b class="bd-lbl">업로드 날짜</b><span class="ag-seg">${Object.entries(BD_PRESETS).map(([k, [l]]) => pbtn(k, l)).join('')}${pbtn('custom', rg.preset === 'custom' ? `<i class="fa-regular fa-calendar"></i> ${esc(rg.since)} ~ ${esc(rg.until)}` : '<i class="fa-regular fa-calendar"></i> 직접 설정')}</span>
-      <button class="filter-tab" onclick="bydateFetch(true)" ${bydate.loading ? 'disabled' : ''} title="지금 Meta에서 새로 받아와요"><i class="fa-solid ${bydate.loading ? 'fa-spinner fa-spin' : 'fa-rotate'}"></i> 새로고침</button>
+  const head = viewBar + (retest ? '' : `<div class="my-period"><b class="bd-lbl">업로드 날짜</b><span class="ag-seg">${Object.entries(BD_PRESETS).map(([k, [l]]) => pbtn(k, l)).join('')}${pbtn('custom', rg.preset === 'custom' ? `<i class="fa-regular fa-calendar"></i> ${esc(rg.since)} ~ ${esc(rg.until)}` : '<i class="fa-regular fa-calendar"></i> 직접 설정')}</span>
+      ${refresh}
       ${bydate.customOpen ? `<span class="my-custom"><input type="date" class="inp" id="bd-since" value="${esc(rg.since || todayStr(-6))}" max="${todayStr(0)}" /> ~ <input type="date" class="inp" id="bd-until" value="${esc(rg.until || todayStr(0))}" max="${todayStr(0)}" /><button class="btn-analyze" style="padding:5px 12px;" onclick="bydateRangeApply()">적용</button></span>` : ''}</div>
-    <div class="my-period"><b class="bd-lbl">정렬</b><span class="ag-seg">${Object.entries(BD_SORTS).map(([k, l]) => `<button class="${bydate.sort === k ? 'on' : ''}" onclick="bydateSort('${k}')">${l}</button>`).join('')}</span></div>
+    <div class="my-period"><b class="bd-lbl">정렬</b><span class="ag-seg">${Object.entries(BD_SORTS).map(([k, l]) => `<button class="${bydate.sort === k ? 'on' : ''}" onclick="bydateSort('${k}')">${l}</button>`).join('')}</span></div>`) + `
     ${bydate.err ? `<div class="info-bar" style="color:#b91c1c;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> 불러오기 실패: ${esc(bydate.err)}${bydate.data ? ' — 마지막으로 받아둔 것을 보여줘요' : ''}</div>` : ''}`;
   if (!bydate.data) { box.innerHTML = head + `<div class="empty-state"><p>${bydate.loading ? '소재를 불러오는 중… (처음엔 10초쯤 걸려요)' : ''}</p></div>`; return; }
 
@@ -448,16 +501,31 @@ function renderBydate() {
   const dow = d => '일월화수목금토'[new Date(d + 'T00:00:00').getDay()];
   const tr = r => { const st = BD_ST[r.st], src = bydate.thumbs[r.id];
     return `<tr><td style="text-align:left;"><div class="bd-ad"><span class="tt-th" onclick="showMetaPreview('${r.id}')" title="미리보기">${src ? `<img src="${esc(src)}" loading="lazy" alt="">` : ''}</span>
-        <div><b>${esc(mySet(r))}</b><div class="my-sub">${[key !== 'upload' ? fmtMD(r.reg_date) + ' 업로드' : '', r.kind === 'video' ? '릴스·영상' : r.kind === 'image' ? '이미지' : '', MAKER_NAMES[r.maker] || '', r.st !== 'off' ? '켜짐' : BD_OFF_WHY[r.effective_status] || '꺼짐'].filter(Boolean).map(esc).join(' · ')}</div></div></div></td>
+        <div><b>${esc(mySet(r))}</b><div class="my-sub">${[retest || key !== 'upload' ? fmtMD(r.reg_date) + ' 업로드' : '', r.kind === 'video' ? '릴스·영상' : r.kind === 'image' ? '이미지' : '', MAKER_NAMES[r.maker] || '', r.st !== 'off' ? '켜짐' : BD_OFF_WHY[r.effective_status] || '꺼짐'].filter(Boolean).map(esc).join(' · ')}</div></div></div></td>
       <td class="ctr">${st[1] ? `<span class="status-badge ${st[0]}">${st[1]}</span>` : ''}${r.st === 'off' && canOn && (r.effective_status === 'PAUSED' || r.effective_status === 'ADSET_PAUSED') ? `<div><button class="btn-ghost" style="padding:1px 9px;font-size:.66rem;margin-top:3px;" onclick="bydateOn('${r.id}')" title="${r.effective_status === 'ADSET_PAUSED' ? '세트가 꺼져 있어요 — 세트를 다시 켜요' : '이 소재를 다시 켜요'} (PIN 필요 · 바로 Meta에 반영)"><i class="fa-solid fa-power-off"></i> 켜기</button></div>` : ''}</td>
       <td class="num ${key === 'spend' ? 'bd-on' : ''}">${won(r.spend || 0)}</td><td class="num ${key === 'purchases' ? 'bd-on' : ''}">${comma(r.purchases || 0)}</td>
       <td class="num">${per(r.spend || 0, r.purchases)}</td><td class="num">${per(r.spend || 0, r.clicks)}</td>
       <td class="num ${key === 'roas' ? 'bd-on' : ''}"><b style="color:${myRoasColor(r.roas)};">${r.roas == null ? '—' : r.roas.toFixed(2)}</b></td></tr>`; };
+  const thead = `<thead><tr><th style="text-align:left;">소재</th><th>상태</th><th class="num">지출</th><th class="num">구매</th><th class="num">구매당비용</th><th class="num" title="링크 클릭 1회에 든 비용">CPC</th><th class="num">ROAS</th></tr></thead>`;
+  if (retest) {
+    const picked = Object.keys(rtItems || {}).sort((x, y) => x.localeCompare(y, 'ko')), shown = [];
+    const blocks = picked.map(p => { const L = bydateRtRows(flatAll, p), on = L.filter(r => r.st !== 'off').length; shown.push(...L);
+      return `<tr class="bd-day"><td colspan="7"><b>${esc(p)}</b> <span>${L.length ? `${L.length}개 (켜짐 ${on} · 꺼짐 ${L.length - on}) · ${sum(L)}` : ''}</span><button class="btn-ghost" style="padding:1px 9px;font-size:.66rem;margin-left:8px;" data-p="${esc(p)}" onclick="bydateRtToggle(this.dataset.p)">후보에서 빼기</button></td></tr>${L.length ? L.map(tr).join('') : '<tr><td colspan="7" style="text-align:left;color:#9ca3af;">최근 60일 안에 테스트한 소재가 없어요</td></tr>'}`; }).join('');
+    setTimeout(() => bydateThumbs(shown), 0);
+    box.innerHTML = head + `<div class="bd-rt"><div class="bd-rt-top"><b>상품 고르기</b><input class="inp" id="bd-rt-q" placeholder="상품명 검색" value="${esc(RT.q)}" oninput="bydateRtQ(this.value)" /><span>체크한 상품은 팀 전체가 같이 봐요${RT.loading ? ' · 후보 목록 불러오는 중…' : RT.saving ? ' · 저장 중…' : ''}</span></div>
+        ${RT.err ? `<div class="bd-rt-warn"><i class="fa-solid fa-triangle-exclamation"></i> 후보 목록을 못 불러왔어요: ${esc(RT.err)} <button class="btn-ghost" style="padding:1px 9px;font-size:.68rem;" onclick="bydateRtLoad()">다시 불러오기</button></div>` : ''}
+        ${RT.saveErr && RT.pend.size ? `<div class="bd-rt-warn"><i class="fa-solid fa-triangle-exclamation"></i> 방금 바꾼 ${RT.pend.size}개가 아직 저장되지 않았어요 (${esc(RT.saveErr)}) — 화면에는 남겨 뒀어요 <button class="btn-ghost" style="padding:1px 9px;font-size:.68rem;" onclick="bydateRtSave()">다시 저장</button></div>` : ''}
+        <div class="bd-rt-list" id="bd-rt-list">${bydateRtListHtml(flatAll)}</div></div>
+      <div class="my-h"><b>재테스트 후보 상품 ${picked.length}개${shown.length ? ` · 소재 ${shown.length}개` : ''}</b><span>${shown.length ? sum(shown) : ''}${bydate.loading ? ' · <i class="fa-solid fa-spinner fa-spin"></i> 새로 받는 중…' : ''}</span></div>
+      ${picked.length ? `<div class="table-wrap"><table class="my-table">${thead}<tbody>${blocks}</tbody></table></div>` : `<div class="empty-state" style="padding:24px;"><p>${rtItems ? '위에서 상품을 체크하면 그 상품으로 테스트한 소재가 여기에 나와요.' : ''}</p></div>`}
+      <div class="info-bar" style="margin-top:14px;"><i class="fa-regular fa-clock"></i> <span>${admgrAgo(bydate.data.fetched_at)} 기준 · <b>최근 60일 안에 올린 소재</b>(켜진 건 더 오래된 것도)가 대상 · 상품 안에서는 ROAS 높은 순 · 숫자는 업로드한 날부터 오늘까지 누적 · 구매·ROAS = 클릭 후 7일 · 체크한 상품은 팀 전체가 같이 봐요</span></div>`;
+    return;
+  }
   const flat = !byProd && key !== 'upload';   // 구매·ROAS·지출 순 = 날짜로 안 묶고 그 값 순서 그대로 (2026-10-29 사용자)
   const body = flat ? rows.map(tr).join('') : (byProd ? [...days.keys()].sort((x, y) => x.localeCompare(y, 'ko')) : [...days.keys()].sort().reverse()).map(d => `<tr class="bd-day"><td colspan="7"><b>${byProd ? esc(d) : `${fmtMD(d)} (${dow(d)}) 업로드`}</b> <span>${days.get(d).length}개 · ${sum(days.get(d))}</span></td></tr>${days.get(d).map(tr).join('')}`).join('');
   setTimeout(() => bydateThumbs(rows), 0);
   box.innerHTML = head + stBar + `<div class="my-h"><b>${fmtMD(from)}${from !== to ? ' ~ ' + fmtMD(to) : ''} 업로드 ${rows.length}개${bydate.stf ? ` · ${BD_ST[bydate.stf][1]}` : ''}</b><span>${rows.length ? sum(rows) : ''}${bydate.loading ? ' · <i class="fa-solid fa-spinner fa-spin"></i> 새로 받는 중…' : ''}</span></div>
-    ${rows.length ? `<div class="table-wrap"><table class="my-table"><thead><tr><th style="text-align:left;">소재</th><th>상태</th><th class="num">지출</th><th class="num">구매</th><th class="num">구매당비용</th><th class="num" title="링크 클릭 1회에 든 비용">CPC</th><th class="num">ROAS</th></tr></thead><tbody>${body}</tbody></table></div>`
+    ${rows.length ? `<div class="table-wrap"><table class="my-table">${thead}<tbody>${body}</tbody></table></div>`
       : `<div class="empty-state" style="padding:24px;"><p>${bydate.loading ? '불러오는 중…' : (all.length ? '이 상태인 소재가 없어요.' : '이 기간에 올라간 소재가 없어요.')}</p></div>`}
     <div class="info-bar" style="margin-top:14px;"><i class="fa-regular fa-clock"></i> ${admgrAgo(bydate.data.fetched_at)} 기준 · 숫자는 <b>업로드한 날부터 오늘까지 누적</b> · 구매·구매당비용·ROAS = 클릭 후 7일 (조회 제외) · 썸네일을 누르면 미리보기 · 60일 넘게 지나고 꺼진 소재는 나오지 않아요${(bydate.data.scope || []).length ? ` · 보는 범위: ${bydate.data.scope.map(esc).join(', ')}` : ''}</div>`;
 }
