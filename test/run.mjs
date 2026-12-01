@@ -1034,6 +1034,12 @@ test('admgrHalfOf (11/17 OFF 후보 [절반]): 일예산 절반을 천 원 단�
   const h = vm.runInContext('admgrHalfOf', ctx);
   assert.deepEqual([30000, 15000, 2000, 1500, 0, undefined].map(h), [15000, 8000, 1000, 0, 0, 0]);
 });
+test('admgrRepeatPick (12/1 중복 경고에서 골라 빼기): 경고에 뜬 것 중 체크한 것만 — 경고에 없던 id·체크 안 한 것은 그대로', () => {
+  const P = ctx.admgrRepeatPick;
+  assert.deepEqual([...P(['a', 'b', 'c'], ['b', 'x'])], ['b']);
+  assert.deepEqual([...P(['a', 'b'], [])], []);
+  assert.deepEqual([...P(undefined, ['a'])], []);
+});
 test('admgrPubProgress (11/18 게시 진행률): 끝난 비율 %와 남은 초 — 시작 전·완료 뒤엔 남은 시간 없음', () => {
   const P = ctx.admgrPubProgress;
   assert.deepEqual([P(0, 15, 0), P(3, 15, 4500), P(15, 15, 22000), P(0, 0, 0)].map(x => [x.pct, x.left]), [[0, null], [20, 18], [100, null], [0, null]]);

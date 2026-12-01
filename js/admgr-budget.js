@@ -165,8 +165,11 @@ function admgrPubProgress(done, total, ms) {   // 게시 진행률 — pct = 끝
   const pct = total > 0 ? Math.round(done / total * 100) : 0;
   return { pct, left: done > 0 && done < total ? Math.max(1, Math.round(ms / done * (total - done) / 1000)) : null };
 }
-function admgrPublishDropRepeats() {   // 경고에 뜬 세트만 임시 저장에서 빼고 게시 확인창을 다시 연다
-  for (const id of (admgrPublishDrafts.repeat || [])) delete admgrDraft[id];
+function admgrRepeatPick(repeat, checked) { return (repeat || []).filter(id => checked.includes(id)); }   // 경고에 뜬 것 중 체크한 것만 — 순수 계산 (test/run.mjs)
+function admgrPublishDropRepeats() {   // 경고에 뜬 세트 중 체크한 것만 임시 저장에서 빼고 게시 확인창을 다시 연다 (2026-12-01 사용자 요청: 전부가 아니라 골라서)
+  const drop = admgrRepeatPick(admgrPublishDrafts.repeat, [...document.querySelectorAll('.admgr-rep-chk:checked')].map(x => x.value));
+  if (!drop.length) { toast('뺄 세트를 체크해 주세요'); return; }
+  for (const id of drop) delete admgrDraft[id];
   lsSet('adc_admgr_draft', admgrDraft); closeModal('admgr-budget-modal'); renderAdmgr(true); admgrPublishDrafts();
 }
 async function admgrPublishDrafts() {
@@ -184,8 +187,8 @@ async function admgrPublishDrafts() {
   admgrPublishDrafts.repeat = hits.map(h => h.t.id);
   const kt = admgrRepeatWhen;
   const repWarn = (hits.length ? `<div style="background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:8px;padding:8px 10px;margin-bottom:8px;"><b>⚠ 3일 안에 이미 같은 방향으로 바꾼 세트 ${hits.length}개가 들어 있어요</b>
-      ${hits.map(h => `<div style="font-size:.74rem;">· ${esc(admgrBase(h.t.name))}: ${kt(h.e.time)}에 ${comma(h.e.old_value)} → ${comma(h.e.new_value)} ${h.dir > 0 ? '올림' : '줄임'} · 이번에 ${comma(h.t.from)} → <b>${comma(h.t.to)}</b></div>`).join('')}
-      <div style="margin-top:6px;"><button class="btn-ghost" style="padding:4px 10px;font-size:.74rem;" onclick="admgrPublishDropRepeats()">이 ${hits.length}개 빼고 게시</button> <span style="font-size:.7rem;">그대로 두면 아래 [게시]에 같이 들어가요</span></div></div>` : '')
+      ${hits.map(h => `<label style="display:flex;gap:6px;align-items:flex-start;font-size:.74rem;font-weight:400;cursor:pointer;margin-top:3px;"><input type="checkbox" class="admgr-rep-chk" value="${esc(h.t.id)}" checked style="margin-top:2px;flex:none;" onchange="$('admgr-rep-btn').textContent='체크한 '+document.querySelectorAll('.admgr-rep-chk:checked').length+'개 빼고 게시'"/><span>${esc(admgrBase(h.t.name))}: ${kt(h.e.time)}에 ${comma(h.e.old_value)} → ${comma(h.e.new_value)} ${h.dir > 0 ? '올림' : '줄임'} · 이번에 ${comma(h.t.from)} → <b>${comma(h.t.to)}</b></span></label>`).join('')}
+      <div style="margin-top:6px;"><button class="btn-ghost" id="admgr-rep-btn" style="padding:4px 10px;font-size:.74rem;" onclick="admgrPublishDropRepeats()">체크한 ${hits.length}개 빼고 게시</button> <span style="font-size:.7rem;">체크를 풀면 그 세트는 아래 [게시]에 같이 들어가요</span></div></div>` : '')
     + note;
   const capCfg = typeof admgrAlertCfg === 'function' ? admgrAlertCfg() : { cap: 0 }, B = typeof admgrBudgetTotal === 'function' ? admgrBudgetTotal(true) : null;
   const capWarn = B && capCfg.cap > 0 && B.after > capCfg.cap ? `<div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:8px;padding:8px 10px;margin-bottom:8px;font-weight:700;">⚠ 게시하면 켜진 일예산 합계가 ${comma(B.after)}원 — 상한 ${comma(capCfg.cap)}원을 ${comma(B.after - capCfg.cap)}원 넘어요</div>` : '';
