@@ -354,7 +354,7 @@ const ADMGR_ADJ = { keepFrom: 4.5, halfPur: 10, halfFrom: 3.5, minPur: 5, minSpe
    Meta 세트 ROAS는 그 광고를 클릭·조회한 사람의 장바구니 전체라, 광고 상품이 실제로는 거의 안 팔려도 높게 나온다 (11/30~12/3 르노 캐시미어 패딩 50건·1138%인데 카페24 3개, 파울로 코트 41건 vs 3개).
    카페24 판매가 Meta 구매의 절반 미만(상품 Meta 10건↑) + 세트 클릭 7일 ROAS 450% 미만 → '실판매 확인' 표시, [전체 선택]에서 빠짐(직접 체크하면 그대로 들어감).
    후보에서 빼지 않는 이유: 10/5~12/3 9주 세트×주 1,045건에서 이 차이는 다음 주 Meta ROAS를 못 갈랐다(절반 미만 643% vs 1배↑ 559%) — 다만 차이 자체는 다음 주에도 유지(0.25배, 상품 매출÷광고비 161% vs 704%).
-   OFF·절반 쪽에는 안 쓴다(실판매 약한 상품의 450~550% 세트가 다음 주 724%). CPC는 같은 검증에서 20~40%p 차이뿐이라 안 넣음 (.insight-tmp/gap.mjs) */
+   같은 날 사용자 요청으로 이 조건(절반 미만 + 클릭7일 450% 미만)은 예산 조정 후보의 OFF 후보로도 올린다(admgrAdjCalc ⑦) — 그래서 증액 줄의 '실판매 확인' 딱지는 판매 자료가 늦게 올 때만 보인다. CPC는 같은 검증에서 20~40%p 차이뿐이라 안 넣음 (.insight-tmp/gap.mjs) */
 const ADMGR_SOLD = { ratio: 0.5, click: 4.5, minPur: 10 };
 function admgrSoldCalc(sets7, idx, soldRows, C = ADMGR_SOLD) {   // 순수 계산 — sets7: 어제까지 7일 세트 · idx: 상품 인덱스(admgrProdIdx) · soldRows: 카페24 같은 7일 → Map(세트 id → { p: 상품 Meta 구매, q: 카페24 판매, r7c: 세트 클릭 7일 ROAS, weak })
   const sold = new Map(); for (const r of soldRows || []) { const k = admgrProdKey(r.product_name); sold.set(k, (sold.get(k) || 0) + (r.paid_qty || 0)); }   // 상품 번호가 아니라 이름 핵심으로 합친다 — 색상별로 상품이 나뉜 경우
@@ -418,7 +418,7 @@ function admgrRepeatHits(targets, hist, today, days = ADMGR_ADJ.cool) {
   return out;
 }
 const admgrKstDay = t => { const k = new Date(new Date(t).getTime() + 9 * 3600e3); return k.toISOString().slice(0, 10); };
-function admgrAdjCalc(sets, s7, s3, hist, today, dow, prodOf = admgrProductOf, dropLog = {}, hour = null) {   // hour: KST 시각(오늘 기간일 때만) — 오늘 구매로 보류 판단, null이면 안 봄   // dropLog: 상품 규칙으로 절반 한 세트 {id: {from, to, day, prod}}   // 순수 계산 — 테스트용으로 인자 전부 받음 (prodOf: 세트명 → 상품, admgr-tabs.js)
+function admgrAdjCalc(sets, s7, s3, hist, today, dow, prodOf = admgrProductOf, dropLog = {}, hour = null, sold = null) {   // sold: 실판매 대조(admgrSoldMap) — 세트 id → { p, q, r7c, weak }, 없으면 안 봄   // hour: KST 시각(오늘 기간일 때만) — 오늘 구매로 보류 판단, null이면 안 봄   // dropLog: 상품 규칙으로 절반 한 세트 {id: {from, to, day, prod}}   // 순수 계산 — 테스트용으로 인자 전부 받음 (prodOf: 세트명 → 상품, admgr-tabs.js)
   const C = ADMGR_ADJ, R = ADMGR_ROAS, KB = C.keepFrom ?? R.keep, pc = v => Math.round(v * 100) + '%', last = new Map();   // KB = 유지 구간 시작(이 밑으로만 절반·감액 뒤 OFF) — 3일 회복 기준은 그대로 R.keep   // 세트 id → { cut: 가장 최근 감액일, up: 가장 최근 증액일 }
   // 시간순으로 본다. 감액 뒤 원래 예산 이하로 되올린 건 '원복'(주말 모드·낮 감액 23:45 원복 등) — 감액도 증액도 아닌 것으로 지운다 (2026-10-28)
   for (const e of [...(hist || [])].sort((x, y) => String(x.time).localeCompare(String(y.time)))) { if (e.level !== 'adset' || !(e.old_value > 0)) continue; const d = admgrKstDay(e.time), o = last.get(e.object_id) || {};
@@ -454,6 +454,11 @@ function admgrAdjCalc(sets, s7, s3, hist, today, dow, prodOf = admgrProductOf, d
     const mid = !prevCut && p7 >= C.halfPur && r7 >= C.halfFrom && r7 < R.off;   // 10건↑·350~450% → OFF 대신 절반 (2026-11-23). 감액 뒤 3일 지나서도 450% 미만이면 아래 prevCut 줄에서 OFF
     const k0 = hour != null ? admgrPJ(s) : 0, need = hour != null ? admgrTodayNeed(s.budget, hour) : 0, hold = hour != null && k0 >= need;   // ① 오늘 구매가 기준 건수↑ → OFF·절반 보류
     const holdOr = act => hold ? { ...base, act: 'hold', would: act, to: s.budget, why: `오늘 ${k0}건(기준 ${need}건↑) — ${act === 'off' ? 'OFF' : '절반'}은 내일 다시 (7일 ${pc(r7)} · 3일 ${pc(r3 || 0)})` } : null;
+    /* ⑦ 실판매 약함 → OFF 후보 (2026-12-04 사용자 요청): 상품 7일 카페24 판매가 Meta 구매의 절반 미만(상품 Meta 10건↑)이고 세트 클릭 7일 ROAS 450% 미만 — Meta ROAS가 유지·증액 구간이어도.
+       오늘 구매로 보류(①)·감액 뒤 대기는 안 본다(그 구매 수가 바로 못 믿는 숫자라서). 표본·3일 미만 신규 제외는 위에서 그대로. 12/4 기준 파울로 P1·P2·P7, 옥스포드 R1 인스타, 스노우 래빗 P4.
+       주의: 기본 창 ROAS로는 이런 세트가 다음 주에 더 나쁘지 않았다(734% vs 559%, 클릭 7일은 315% vs 482%) — 클릭·실판매 기준으로 본 판단 (.insight-tmp/gap2.mjs) */
+    const sw = sold && sold.get(s.id);
+    if (sw && sw.weak) { out.push({ ...base, act: 'off', to: 0, soldWeak: true, why: `상품 실판매 약함 — 7일 Meta ${sw.p}건인데 카페24 ${sw.q}개 · 클릭7일 ROAS ${pc(sw.r7c)}(${pc(ADMGR_SOLD.click)} 미만) — 7일 ROAS ${pc(r7)}여도 OFF 후보` }); continue; }
     if (prevCut && r7 >= R.off && r7 < KB && r3 != null && r3 >= R.keep && p3 >= C.rescuePur) { out.push({ ...base, act: 'cool', to: s.budget, why: `${L.cut.slice(5)} 감액 뒤 7일 ${pc(r7)}지만 3일 ${pc(r3)}(${p3}건)로 회복 — 현 예산 유지, 3일 뒤 다시` }); continue; }   // ④
     const bigOff = big && !prevCut && r7 >= R.off && r7 < KB && !(r3 >= C.bigOff3);   // ⑤ 5만↑·450~550%는 3일 400% 미만일 때만 바로 OFF
     if (!rescue && !mid && (r7 < R.off || (prevCut && r7 < KB) || bigOff)) { const h = holdOr('off'); if (h) { out.push(h); continue; } out.push({ ...base, act: 'off', to: 0, why: bigOff ? `하루 ${Math.round(w.spend / 7 / 1000) / 10}만원 세트 · 7일 ROAS ${pc(r7)}(${pc(KB)} 미만) · 3일 ${pc(r3 || 0)}(${pc(C.bigOff3)} 미만으로 꺾임) — 절반 없이 바로 OFF` : prevCut ? `${L.cut.slice(5)} 감액 뒤에도 7일 ROAS ${pc(r7)}(${pc(KB)} 미만)${r3 != null && r3 >= R.keep ? ` — 3일 ${pc(r3)} 회복은 감액 뒤라 OFF 유지` : ''}` : `7일 ROAS ${pc(R.off)} 미만 — 회복 가능성 낮음` }); continue; }
@@ -479,7 +484,7 @@ function admgrAdjRows() {
   const M = h => new Map(((h && h.campaigns) || []).flatMap(c => (c.adsets || []).map(s => [s.id, s])));
   const k = admgrKst(new Date().toISOString()), dow = k ? k.getUTCDay() : new Date().getDay();
   const cut = todayStr(-14), items = (A.dropLog && A.dropLog.items) || {};   // 14일 지난 기록은 안 봄
-  return admgrAdjCalc(admgrRows().sets, M(A.h7), M(A.h3), A.adjHist, todayStr(0), dow, admgrProductOf, Object.fromEntries(Object.entries(items).filter(([, v]) => v.day >= cut)), admgr.preset === 'today' ? admgrKstHour() : null);   // 오늘 기간일 때만 오늘 구매로 보류(①)
+  return admgrAdjCalc(admgrRows().sets, M(A.h7), M(A.h3), A.adjHist, todayStr(0), dow, admgrProductOf, Object.fromEntries(Object.entries(items).filter(([, v]) => v.day >= cut)), admgr.preset === 'today' ? admgrKstHour() : null, admgrSoldMap());   // 오늘 기간일 때만 오늘 구매로 보류(①) · 실판매 대조는 카페24 판매를 받은 뒤부터(⑦)
 }
 function admgrCheckAdj() {
   if (!dnrbCan('budget')) return [];
@@ -541,7 +546,7 @@ function admgrAdjModal() {
   const sum = () => { let a = 0, b = 0; R.filter(x => ['off', 'half', 'back', 'up'].includes(x.act)).forEach(x => { a += x.from; b += x.act === 'off' && !admgrSDraft[x.s.id] && admgrDraft[x.s.id] > 0 ? admgrDraft[x.s.id] : (x.to || 0); }); return { a, b }; }, S = sum(), B = admgrBudgetTotal(false);
   const k = admgrKst(new Date().toISOString()), dow = k ? k.getUTCDay() : 1;
   $('abm-title').textContent = `예산 조정 후보 — ${fmtMD(todayStr(0))}`; $('abm-sub').style.display = 'none';
-  $('abm-body').innerHTML = `<div style="font-size:.74rem;color:#4b5563;line-height:1.6;">${admgrRuleFold(`어제까지 7일 <b>ROAS</b>로 골랐어요 (${admgrAttrTxt()}). 450% 미만 OFF · 450~900% 유지 · 900%↑ 증액(1100%↑ +30%). 450~550%는 11/13부터 절반 없이 유지해요. 7일 구매 10건↑인 세트는 350~450%여도 OFF 대신 절반(11/23부터 · 3일 뒤에도 450% 미만이면 OFF). 7일 구매 5건 또는 지출 5만원부터 판단 · 7일 450% 미만이어도 3일 550%↑·3건↑면 OFF 대신 절반(하루 지출 2만 미만 · 감액 이력 없을 때) · 오늘 구매가 당일 증액 기준 건수(4만↓ 2건 · 5~6만 3건 · 7~8만 4건 …)를 넘으면 OFF·절반은 내일 다시 · 표본 전인 소액 세트도 7일 지출 3만↑에 구매 0이거나 450% 미만이면 테스트 기준으로 OFF(450% 미만은 금·토·일 보류) · 돌기 시작한 지 3일 안 된 세트는 안 봄 · 상품 전체 3일 450% 미만(10건↑)이면 그 상품 유지 세트도 절반, 상품이 550%↑로 살아나면 원복 · 상품 3일 900%↑(20건↑)면 유지 세트도 +20%. 체크는 처음엔 전부 풀려 있어요 — 줄마다 체크하거나 맨 위 <b>[전체 선택]</b>. 체크한 것만 임시 저장에 들어가고, 상단 <b>[게시]</b>를 눌러야 Meta에 반영돼요. 절반·원복·증액 줄 끝 <b>[OFF]</b>는 그 세트를 끄기로 임시 저장(다시 누르면 취소). OFF 줄 끝 <b>[절반]</b>은 끄지 않고 일예산을 절반으로 임시 저장(다시 누르면 취소). 증액 줄에는 그 상품의 7일 Meta 구매 수와 카페24 판매 수를 같이 보여줘요 — 카페24 판매가 Meta 구매의 절반 미만(상품 Meta 10건↑)이고 세트 클릭7일 ROAS 450% 미만이면 <b>실판매 확인</b> 표시가 붙고 [전체 선택]에서 빠져요(올리려면 그 줄을 직접 체크).`)}
+  $('abm-body').innerHTML = `<div style="font-size:.74rem;color:#4b5563;line-height:1.6;">${admgrRuleFold(`어제까지 7일 <b>ROAS</b>로 골랐어요 (${admgrAttrTxt()}). 450% 미만 OFF · 450~900% 유지 · 900%↑ 증액(1100%↑ +30%). 450~550%는 11/13부터 절반 없이 유지해요. 7일 구매 10건↑인 세트는 350~450%여도 OFF 대신 절반(11/23부터 · 3일 뒤에도 450% 미만이면 OFF). 7일 구매 5건 또는 지출 5만원부터 판단 · 7일 450% 미만이어도 3일 550%↑·3건↑면 OFF 대신 절반(하루 지출 2만 미만 · 감액 이력 없을 때) · 오늘 구매가 당일 증액 기준 건수(4만↓ 2건 · 5~6만 3건 · 7~8만 4건 …)를 넘으면 OFF·절반은 내일 다시 · 표본 전인 소액 세트도 7일 지출 3만↑에 구매 0이거나 450% 미만이면 테스트 기준으로 OFF(450% 미만은 금·토·일 보류) · 돌기 시작한 지 3일 안 된 세트는 안 봄 · 상품 전체 3일 450% 미만(10건↑)이면 그 상품 유지 세트도 절반, 상품이 550%↑로 살아나면 원복 · 상품 3일 900%↑(20건↑)면 유지 세트도 +20%. 체크는 처음엔 전부 풀려 있어요 — 줄마다 체크하거나 맨 위 <b>[전체 선택]</b>. 체크한 것만 임시 저장에 들어가고, 상단 <b>[게시]</b>를 눌러야 Meta에 반영돼요. 절반·원복·증액 줄 끝 <b>[OFF]</b>는 그 세트를 끄기로 임시 저장(다시 누르면 취소). OFF 줄 끝 <b>[절반]</b>은 끄지 않고 일예산을 절반으로 임시 저장(다시 누르면 취소). 증액 줄에는 그 상품의 7일 Meta 구매 수와 카페24 판매 수를 같이 보여줘요 — 카페24 판매가 Meta 구매의 절반 미만(상품 Meta 10건↑)이고 세트 클릭7일 ROAS 450% 미만이면 그 세트는 Meta ROAS가 높아도 <b>OFF 후보</b>로 올라와요(12/4부터 · 끄기 아까우면 줄 끝 [절반]).`)}
       <div>후보 세트 지출 합 — 7일 ${admgrW(Math.round(R.filter(x => ['off', 'half', 'back', 'up'].includes(x.act)).reduce((a, x) => a + x.sp7, 0)))} · 3일 ${admgrW(Math.round(R.filter(x => ['off', 'half', 'back', 'up'].includes(x.act)).reduce((a, x) => a + x.sp3, 0)))}</div>
       <div>대상 세트 일예산 ${admgrW(S.a)} → ${admgrW(S.b)} · 켜진 일예산 전체 ${admgrW(B.total)} → 약 ${admgrW(B.total - S.a + S.b)}${dow === 5 || dow === 6 ? ' · 금·토요일엔 증액 후보를 내지 않아요' : ''}</div></div>
     ${admgrCkAllHtml()}

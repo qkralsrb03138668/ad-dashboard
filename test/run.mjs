@@ -477,6 +477,17 @@ test('admgrAdjCalc(11/24): 오늘 올린 세트는 오늘 증액 후보에서 �
   assert.equal([act([]), act([cut, ev('2026-10-28', 20000, 40000)]), act([cut, ev('2026-10-27', 20000, 40000)]), act([ev('2026-10-27', 20000, 40000)])].join(), 'up,-,up,-');   // 이력 없음 / 오늘 원복 → 빠짐 / 어제 원복 → 후보 / 어제 증액 → 3일 쉼(기존)
 });
 
+test('admgrAdjCalc(12/4 ⑦): 실판매 약한 세트는 7일 ROAS가 유지·증액 구간이어도 OFF 후보 — 약하지 않으면 그대로, 3일 미만 신규·표본 부족은 안 건드림', () => {
+  const f = g('admgrAdjCalc'), W = (spend, purchases, roas) => ({ spend, purchases, value: spend * roas, purchases_7d: 0, value_7d: 0 });
+  const S = (id, created = '2026-10-01T00:00:00+0900') => ({ id, name: 'x' + id, status: 'ACTIVE', budget: 40000, created });
+  const sold = new Map(['k', 'u', 'n', 't'].map(id => [id, { p: 57, q: 5, r7c: 2.2, weak: true }]).concat([['o', { p: 40, q: 35, r7c: 7, weak: false }]]));
+  const s7 = new Map([['k', W(140000, 12, 6)], ['u', W(140000, 12, 10)], ['o', W(140000, 12, 6)], ['n', W(140000, 12, 6)], ['t', W(20000, 2, 6)]]), s3 = new Map([...s7].map(([k]) => [k, W(60000, 5, 6)]));
+  const R = f([S('k'), S('u'), S('o'), S('n', '2026-10-27T00:00:00+0900'), S('t')], s7, s3, [], '2026-10-28', 3, undefined, {}, 15, sold);
+  assert.equal(R.map(x => x.s.id + ':' + x.act).join(), 'k:off,u:off,o:watch');   // 유지(600%)·증액(1000%) 구간 모두 OFF · 판매가 받쳐 주면 유지 · 신규(n)·표본 부족(t)은 줄 없음
+  assert.ok(R[0].soldWeak && /카페24 5개/.test(R[0].why) && /클릭7일 ROAS 220%/.test(R[0].why));
+  assert.equal(f([S('k')], s7, s3, [], '2026-10-28', 3).map(x => x.act).join(), 'watch');   // 판매 자료 없으면 예전 그대로
+});
+
 test('admgrSoldCalc(12/4): 상품 7일 Meta 구매 vs 카페24 판매 — 절반 미만 + 클릭7일 450% 미만만 실판매 확인, 상품 Meta 10건 미만·클릭 ROAS 높음·판매 충분은 표시 없음', () => {
   const f = g('admgrSoldCalc'), key = g('admgrProdKey');
   const idx = ['(구스) 르노 패딩 (2 colors)', '밀키 무스탕 코트 (cream)', '소량 니트'].map((name, i) => ({ no: i + 1, name, n: key(name) }));
