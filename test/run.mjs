@@ -1080,6 +1080,12 @@ test('재테스트 후보: 상품 목록(체크한 것 먼저·켜짐/꺼짐 수
   assert.equal(Object.keys(A).sort().join(','), 'a,c');
 });
 
+test('bydateOffDay: UTC 끈 시각 → 한국 날짜·며칠 전 (자정 넘김 포함), 없으면 null', () => {
+  const f = g('bydateOffDay'), a = f('2026-11-26T06:51:05.000Z', '2026-12-04'), b = f('2026-12-03T15:30:00.000Z', '2026-12-04'), c = f('2026-12-02T16:00:00+0000', '2026-12-04');
+  assert.equal(`${a.md} ${a.ago}`, '11/26 8일 전'); assert.equal(`${b.md} ${b.ago}`, '12/4 오늘'); assert.equal(`${c.md} ${c.ago}`, '12/3 어제');
+  assert.equal(f(''), null); assert.equal(f(undefined), null);
+});
+
 console.log(`\n모두 통과 (${n}개)`);
 
 function loadSource() {

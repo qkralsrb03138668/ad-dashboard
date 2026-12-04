@@ -557,7 +557,7 @@ async function mycreAce(): Promise<AceRule> {
   const n = (v: unknown, d: number, lo: number, hi: number) => { const x = Number(v); return isFinite(x) && x >= lo && x <= hi ? x : d; };
   return { top: n(a?.top, ACE_DEFAULT.top, 1, 100), roas: n(a?.roas, ACE_DEFAULT.roas, 0, 100), pur: n(a?.pur, ACE_DEFAULT.pur, 0, 100000) };
 }
-const mycreKey = (today: string, camps: { id: string }[], ace: AceRule = ACE_DEFAULT, range: MyRange | null = null) => { let h = 5381; for (const ch of camps.map((x) => x.id).sort().join(",") + `|${ace.top}|${ace.roas}|${ace.pur}`) h = ((h << 5) + h + ch.charCodeAt(0)) >>> 0; return `meta:mycre:v12:${today}:${camps.length}-${h.toString(36)}:${range ? range.since + "_" + range.until : "all"}`; };
+const mycreKey = (today: string, camps: { id: string }[], ace: AceRule = ACE_DEFAULT, range: MyRange | null = null) => { let h = 5381; for (const ch of camps.map((x) => x.id).sort().join(",") + `|${ace.top}|${ace.roas}|${ace.pur}`) h = ((h << 5) + h + ch.charCodeAt(0)) >>> 0; return `meta:mycre:v14:${today}:${camps.length}-${h.toString(36)}:${range ? range.since + "_" + range.until : "all"}`; };
 /* 내 소재 성과의 기간 (2026-09-22 사용자 요청: 누적 대신 오늘·어제·최근 7/14/30일·직접 설정) — 최근 N일은 광고관리자·Meta와 같이 오늘을 빼고 센다 */
 type MyRange = { since: string; until: string; label: string };
 function mycreRange(url: URL, today: string): MyRange {
@@ -603,6 +603,39 @@ async function snapshotCampAds(c: Creds, campIds: string[], today: string) {
   const onNow = (await fetchCampAds(c, campIds, today, null)).filter((a) => a.effective_status === "ACTIVE");
   if (onNow.length) await dbUpsert("test_ad_day", "ad_id,day", onNow.map((a) => ({ ad_id: String(a.id), day: today, spend: num(a.spend), purchases: num(a.purchases_7d), value: num(a.value_7d),   // 스냅샷은 모두 클릭7일 (2026-10-27)
     status: String(a.status ?? ""), effective_status: "ACTIVE", snap_at: new Date().toISOString() })));
+}
+/* 꺼진 날짜 (2026-12-04 사용자 요청: 광고 소재 현황에서 꺼진 소재에 꺼진 날짜) — Meta 활동 로그의 켜기/끄기 이벤트(update_ad_set_run_status · update_ad_run_status)를
+   조금씩 이어 받아 shared_state 'set_off_dates' { upto, off: { 세트·광고 id: 마지막으로 끈 시각(UTC ISO) } } 에 쌓는다. 다시 켜면 지운다.
+   한 번에 최대 steps 구간(구간 = 3일, 활동 로그가 페이지 상한에 걸리면 반으로 줄여 다시)만 나아간다 — 처음엔 62일 전부터 따라잡고, 그 뒤엔 매번 '지난번 이후'만 받는다.
+   캠페인을 통째로 끈 경우는 세트 이벤트가 없어 날짜가 안 붙는다. */
+const OFF_PAGES = 10;
+async function offDatesAdvance(c: Creds, steps = 2): Promise<{ off: Record<string, string>; upto: string; caught: boolean }> {
+  const r0 = await dbRest("shared_state?key=eq.set_off_dates&select=data");
+  const st = ((r0.ok ? (await r0.json())[0]?.data : null) ?? {}) as { upto?: string; off?: Record<string, string> };
+  const off = { ...(st.off ?? {}) }, now = Date.now();
+  let upto = st.upto ? Date.parse(st.upto) : now - 62 * 86400_000, moved = false;
+  for (let i = 0; i < steps && upto < now - 60_000; i++) {
+    const from = upto - 10 * 60_000;   // 10분 겹쳐 받는다 (같은 이벤트를 두 번 얹어도 결과는 같다)
+    let to = Math.min(now, from + 3 * 86400_000), rows: Record<string, unknown>[] = [];
+    for (let k = 0; k < 4; k++) {
+      rows = await graphGetAll(`${c.account}/activities`, { fields: "event_type,event_time,object_id,extra_data", since: String(Math.floor(from / 1000)), until: String(Math.ceil(to / 1000)), limit: "500" }, c.token, OFF_PAGES);
+      if (rows.length < OFF_PAGES * 500) break;   // 상한에 걸리면 오래된 쪽이 잘린다(최신순) → 구간을 반으로
+      to = from + Math.max(3600_000, Math.floor((to - from) / 2));
+    }
+    const ev = rows.filter((x) => /^update_(ad_set|ad)_run_status$/.test(String(x.event_type ?? ""))).map((x) => {
+      let nv = 0; try { const raw = x.extra_data; const extra = typeof raw === "string" ? JSON.parse(raw) : (raw as Record<string, unknown>) ?? {}; nv = num(((extra.run_status ?? {}) as Record<string, unknown>).new_value); } catch { /* 없음 */ }
+      return { t: Date.parse(String(x.event_time ?? "")), id: String(x.object_id ?? ""), on: nv === 1 };
+    }).filter((x) => x.id && !isNaN(x.t)).sort((a, b) => a.t - b.t);   // 오래된 것부터 얹어 마지막 상태가 남게
+    for (const e of ev) { if (e.on) delete off[e.id]; else off[e.id] = new Date(e.t).toISOString(); }
+    upto = to; moved = true;
+  }
+  if (moved) {
+    const old = now - 120 * 86400_000; for (const [k, v] of Object.entries(off)) if (Date.parse(v) < old) delete off[k];
+    const ver = new Date().toISOString();
+    await dbRest("shared_state?on_conflict=key", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({ key: "set_off_dates", data: { upto: new Date(upto).toISOString(), off }, ver, updated_by: "meta-ads", updated_at: ver }) });
+  }
+  return { off, upto: new Date(upto).toISOString(), caught: upto >= now - 60_000 };
 }
 async function buildMycre(c: Creds, today: string, camps: { id: string; name: string }[] = [], ace: AceRule = ACE_DEFAULT, range: MyRange | null = null) {
   type R = Record<string, unknown>;
@@ -763,6 +796,11 @@ async function buildMycre(c: Creds, today: string, camps: { id: string; name: st
       verdict_at: sts.find((x) => x.verdict_at)?.verdict_at ?? null, asset_req_at: sts.find((x) => x.asset_req_at)?.asset_req_at ?? null, asset_done_at: sts.find((x) => x.asset_done_at)?.asset_done_at ?? null,
     };
   });   // hidden(테스트 소재 탭에서 '목록에서 제거')도 그대로 보낸다 — 관리자의 목록 정리일 뿐, 만든 사람에게는 결과 기록이다
+  try {   // 꺼진 날짜 — 소재만 끈 건 광고 id, 세트가 꺼진 건 세트 id로 찾는다. 실패해도 화면은 날짜 없이 그대로
+    const od = await offDatesAdvance(c);
+    const put = (s: Record<string, unknown>) => { const es = String(s.effective_status ?? ""); const at = es === "PAUSED" ? od.off[String(s.id)] : es === "ADSET_PAUSED" ? od.off[String(s.adset_id)] : ""; if (at) s.off_at = at; };
+    for (const a of out as Record<string, unknown>[]) { put(a); for (const s of (a.sets ?? []) as Record<string, unknown>[]) put(s); }
+  } catch (e) { if (isRateLimit(e)) throw e; }
   return { fetched_at: new Date().toISOString(), scope: camps.map((x) => x.name || x.id), range: range ? { since: range.since, until: range.until, label: range.label } : null, ads: out };
 }
 
@@ -787,7 +825,7 @@ async function handle(req: Request): Promise<Response> {
        · mycre(돈 없는 요약)·preview·creatives(썸네일)·usage = 로그인한 누구나 */
     const menus = me.perms ? (me.perms.menus ?? []) : null;
     const has = (...ks: string[]) => me.role === "admin" || (!!menus && ks.some((k) => menus.includes(k)));
-    const ADMGR_ONLY = ["hierarchy", "adsets", "hourlystats", "budgethistory", "offsets", "adcopy", "adpages", "targeting", "attrcheck", "statusevents", "adsetdaily"];   // adstats(광고 하나의 기간별 지출·ROAS)는 소재 미리보기가 쓴다 — 내 소재 성과에서 지출을 보여주기로 했으므로 로그인한 누구나 (2026-09-22)
+    const ADMGR_ONLY = ["hierarchy", "adsets", "hourlystats", "budgethistory", "offsets", "adcopy", "adpages", "targeting", "attrcheck", "statusevents", "offdates", "adsetdaily"];   // adstats(광고 하나의 기간별 지출·ROAS)는 소재 미리보기가 쓴다 — 내 소재 성과에서 지출을 보여주기로 했으므로 로그인한 누구나 (2026-09-22)
     const TEST_LEVEL = ["testads", "daystats", "state_list", "state_save", "best_list", "best_add", "best_del", "best_rename"];
     if (ADMGR_ONLY.includes(action) && !has("admgr", "upload")) return json({ error: "이 화면을 볼 권한이 없습니다 (광고관리자)" }, 403);
     if (TEST_LEVEL.includes(action) && menus && !has("admgr", "atest", "abest")) return json({ error: "이 화면을 볼 권한이 없습니다 (테스트·베스트 소재)" }, 403);
@@ -1169,6 +1207,10 @@ async function handle(req: Request): Promise<Response> {
     // activities는 최신순이라 세트별 첫 이벤트 = 기간 내 마지막 상태. 마지막이 비활성인 세트만(껐다 켠 세트 제외), 테스트 세트 제외.
     // 한계: 세트 스위치를 직접 끈 것 기준 — 캠페인을 통째로 끈 경우는 세트 이벤트가 없어 안 잡힌다 (가이드 §7-4).
     // 세트 켜짐/꺼짐 변경 이력 (2026-10-24) — 기간 안의 update_ad_set_run_status 전부 (테스트 세트 포함), 세트 이름 붙여서. 5분 캐시
+    if (action === "offdates") {   // 꺼진 날짜 저장분 따라잡기·확인 (관리자) — 처음 62일치를 채울 때 여러 번 부른다
+      const od = await offDatesAdvance(c, Math.min(8, Math.max(1, Math.round(num(url.searchParams.get("steps") ?? "4")))));
+      return json({ upto: od.upto, caught: od.caught, n: Object.keys(od.off).length });
+    }
     if (action === "statusevents") {
       const s = url.searchParams.get("start_date") ?? seoulToday();
       const e = url.searchParams.get("end_date") ?? s;
