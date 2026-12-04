@@ -477,6 +477,17 @@ test('admgrAdjCalc(11/24): 오늘 올린 세트는 오늘 증액 후보에서 �
   assert.equal([act([]), act([cut, ev('2026-10-28', 20000, 40000)]), act([cut, ev('2026-10-27', 20000, 40000)]), act([ev('2026-10-27', 20000, 40000)])].join(), 'up,-,up,-');   // 이력 없음 / 오늘 원복 → 빠짐 / 어제 원복 → 후보 / 어제 증액 → 3일 쉼(기존)
 });
 
+test('admgrSoldCalc(12/4): 상품 7일 Meta 구매 vs 카페24 판매 — 절반 미만 + 클릭7일 450% 미만만 실판매 확인, 상품 Meta 10건 미만·클릭 ROAS 높음·판매 충분은 표시 없음', () => {
+  const f = g('admgrSoldCalc'), key = g('admgrProdKey');
+  const idx = ['(구스) 르노 패딩 (2 colors)', '밀키 무스탕 코트 (cream)', '소량 니트'].map((name, i) => ({ no: i + 1, name, n: key(name) }));
+  const S = (id, name, spend, purchases, v7) => ({ id, name, spend, purchases, value: spend * 10, value_7d: v7, purchases_7d: purchases });
+  const sets = [S('a', '르노 패딩_R1_인스타_96_261118', 100000, 30, 300000), S('b', '르노 패딩_R2_인스타_96_261118', 100000, 20, 900000),   // 같은 상품 50건 · a는 클릭7일 300%, b는 900%
+    S('c', '밀키 무스탕 코트_R1_인스타_56_261126', 100000, 19, 300000), S('d', '소량 니트_P1_인스타_20_261120', 50000, 6, 100000), S('e', '없는 상품_P1_인스타_20_261120', 50000, 6, 100000), S('z', '르노 패딩_R3_인스타_96_261118', 0, 0, 0)];
+  const m = f(sets, idx, [{ product_no: 1, product_name: '(구스) 르노 패딩 (2 colors)', paid_qty: 2 }, { product_no: 9, product_name: '르노 패딩 (black)', paid_qty: 1 }, { product_no: 2, product_name: '밀키 무스탕 코트 (cream)', paid_qty: 31 }]);
+  assert.deepEqual([m.get('a').p, m.get('a').q, m.get('a').weak, m.get('b').weak], [50, 3, true, false]);   // 색상별 상품 판매 합산(2+1) · 같은 상품이어도 클릭7일 높은 세트는 표시 없음
+  assert.deepEqual([m.get('c').q, m.get('c').weak, m.get('d').q, m.get('d').weak, m.has('e'), m.has('z')], [31, false, 0, false, false, false]);   // 판매 충분 · 상품 Meta 6건(10건 미만)은 판매 0이어도 표시 없음 · 상품 못 찾음·지출 0은 없음
+});
+
 test('admgrFastRevertOf·admgrFastRecent (11/2): 올린 뒤 이틀 ROAS 550% 미만 → 되돌리기, 이틀 지출 없으면 판단 안 함, 3일 안 올린 세트는 쉼', () => {
   const D = (sp, p, v) => new Map([['r', { sp, p, v }]]);
   const setDays = (a, b, c) => { ctx.__d = [a, b, c]; vm.runInContext("admgr.fast.days = __d;", ctx); };

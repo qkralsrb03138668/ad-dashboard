@@ -350,6 +350,46 @@ function admgrReqListModal() {
    근거 .insight-tmp/adj-backtest.mjs(9/7~11/22 · 월요일 아침 · 10건↑ · CBO·리타겟팅 제외): 350~450% 127건 중 90%가 계속 돌았고 다음 7일 502%(중앙값 430% · 손익분기 278% 아래 22%)
    — 바로 위 유지 구간 450~550%의 다음 7일 515%와 거의 같다. 350% 미만은 65%만 계속 돌아 판단 불가라 OFF 그대로. 절반한 뒤 3일 지나서도 450% 미만이면 OFF(기존 '감액 뒤' 줄) */
 const ADMGR_ADJ = { keepFrom: 4.5, halfPur: 10, halfFrom: 3.5, minPur: 5, minSpend: 50000, upMinPur: 10, cool: 3, back: 10, minAge: 3, rescuePur: 3, prodPur3: 10, prodUpPur3: 20, bigSpend: 50000, rescueSpend: 20000, bigOff3: 4, smallSpend: 30000 };   // smallSpend: 표본(5건·5만) 전이라도 7일 지출 이 이상이면 테스트 기준으로 OFF 후보(⑥)   // bigSpend: 하루 지출(7일÷7) 이 이상이면 550% 미만 바로 OFF · rescueSpend: 3일 회복 예외는 하루 지출 이 미만만   // ROAS 선은 ADMGR_ROAS (js/admgr.js)
+/* ── 실판매 대조 (2026-12-04 사용자 확정) — 증액 줄에 '그 상품 7일: Meta 구매 n건 / 카페24 판매 m개'를 같이 보여 준다.
+   Meta 세트 ROAS는 그 광고를 클릭·조회한 사람의 장바구니 전체라, 광고 상품이 실제로는 거의 안 팔려도 높게 나온다 (11/30~12/3 르노 캐시미어 패딩 50건·1138%인데 카페24 3개, 파울로 코트 41건 vs 3개).
+   카페24 판매가 Meta 구매의 절반 미만(상품 Meta 10건↑) + 세트 클릭 7일 ROAS 450% 미만 → '실판매 확인' 표시, [전체 선택]에서 빠짐(직접 체크하면 그대로 들어감).
+   후보에서 빼지 않는 이유: 10/5~12/3 9주 세트×주 1,045건에서 이 차이는 다음 주 Meta ROAS를 못 갈랐다(절반 미만 643% vs 1배↑ 559%) — 다만 차이 자체는 다음 주에도 유지(0.25배, 상품 매출÷광고비 161% vs 704%).
+   OFF·절반 쪽에는 안 쓴다(실판매 약한 상품의 450~550% 세트가 다음 주 724%). CPC는 같은 검증에서 20~40%p 차이뿐이라 안 넣음 (.insight-tmp/gap.mjs) */
+const ADMGR_SOLD = { ratio: 0.5, click: 4.5, minPur: 10 };
+function admgrSoldCalc(sets7, idx, soldRows, C = ADMGR_SOLD) {   // 순수 계산 — sets7: 어제까지 7일 세트 · idx: 상품 인덱스(admgrProdIdx) · soldRows: 카페24 같은 7일 → Map(세트 id → { p: 상품 Meta 구매, q: 카페24 판매, r7c: 세트 클릭 7일 ROAS, weak })
+  const sold = new Map(); for (const r of soldRows || []) { const k = admgrProdKey(r.product_name); sold.set(k, (sold.get(k) || 0) + (r.paid_qty || 0)); }   // 상품 번호가 아니라 이름 핵심으로 합친다 — 색상별로 상품이 나뉜 경우
+  const keyOf = new Map(), meta = new Map();
+  for (const s of sets7) { if (!(s.spend > 0)) continue; const n = admgrNorm(s.name), p = idx.find(x => n.includes(x.n)); if (!p) continue; keyOf.set(s.id, p.n); meta.set(p.n, (meta.get(p.n) || 0) + admgrPJ(s)); }
+  const out = new Map();
+  for (const s of sets7) { const k = keyOf.get(s.id); if (!k) continue; const p = meta.get(k), q = sold.get(k) || 0, r7c = admgrV7(s) / s.spend;
+    out.set(s.id, { p, q, r7c, weak: p >= C.minPur && q < p * C.ratio && r7c < C.click }); }
+  return out;
+}
+async function admgrSoldEnsure() {   // 카페24 어제까지 7일 상품 판매 — 하루 한 번 (상품 현황판이 같은 기간을 이미 받아 뒀으면 그걸 쓴다)
+  const A = admgrAlert, day = todayStr(-1), b = admgr.board;
+  if (admgr.demo || !admgrCfg() || A.soldLoading || (A.sold && A.sold.day === day) || Date.now() - (A.soldFailAt || 0) < 30 * 60000) return;
+  if (b && b.cur && b.range && b.range.e === day && b.range.s === todayStr(-7)) A.sold = { day, rows: b.cur };
+  else { A.soldLoading = true;
+    try { const r = await perfApi({ action: 'performance', start_date: todayStr(-7), end_date: day }); A.sold = { day, rows: r.rows || [] }; A.soldFailAt = 0; }
+    catch (e) { A.soldFailAt = Date.now(); }
+    A.soldLoading = false; }
+  const t = String($('abm-title').textContent || ''), open = /^(예산 조정 후보|증액 후보) —/.test(t) && $('admgr-budget-modal').classList.contains('show');   // 후보 창이 열려 있으면 체크·스크롤 그대로 다시 그림
+  if (open) admgrAdjRedraw(t.startsWith('증액') ? admgrFastModal : admgrAdjModal); else renderAdmgr(true);
+}
+function admgrSoldMap() {
+  const A = admgrAlert; if (admgr.demo) return null;
+  if (!admgr.products && !admgr.productsLoading) admgrLoadProducts();
+  if (!A.sold || A.sold.day !== todayStr(-1)) setTimeout(() => admgrSoldEnsure(), 0);
+  if (!A.h7 || !A.h7.campaigns || !A.sold || !admgr.products) return null;
+  if (!A._sm || A._sm.h !== A.h7 || A._sm.s !== A.sold || A._sm.p !== admgr.products) A._sm = { h: A.h7, s: A.sold, p: admgr.products, m: admgrSoldCalc(A.h7.campaigns.flatMap(c => c.adsets || []), admgrProdIdx(), A.sold.rows) };
+  return A._sm.m;
+}
+function admgrSoldCell(id) {   // 증액 줄 아래 한 줄 → { html, weak }
+  const m = admgrSoldMap(), dim = t => `<div style="font-size:.66rem;color:#9ca3af;">${t}</div>`;
+  if (!m) return { weak: false, html: admgr.demo ? '' : dim(admgrAlert.soldFailAt ? '카페24 판매를 못 불러왔어요 — 실판매 대조 없이 보여드려요' : '카페24 실판매 확인 중…') };
+  const x = m.get(id); if (!x) return { weak: false, html: '' };
+  return { weak: x.weak, html: `<div style="font-size:.66rem;color:${x.weak ? '#b45309' : '#6b7280'};">상품 7일: Meta ${x.p}건 / 카페24 ${x.q}개${x.weak ? ` · 클릭7일 ${Math.round(x.r7c * 100)}% <span class="status-badge badge-yellow" style="font-size:.58rem;" title="카페24 판매가 Meta 구매의 절반 미만이고 클릭 7일 ROAS ${Math.round(ADMGR_SOLD.click * 100)}% 미만 — 광고를 본 사람이 다른 상품을 샀거나 조회 기여가 많아요. [전체 선택]에서 빠지니 올리려면 직접 체크하세요">실판매 확인</span>` : ''}</div>` };
+}
 async function admgrAdjEnsure() {   // 최근 10일 예산 변경 이력 (감액 날짜 → 대기·재확인)
   const A = admgrAlert; if (admgr.demo || !admgrCfg() || A.adjLoading || (A.adjHist && Date.now() - A.adjHistAt < 30 * 60000) || Date.now() - (A.adjFailAt || 0) < 5 * 60000) return;
   A.adjLoading = true;
@@ -434,7 +474,7 @@ function admgrAdjCalc(sets, s7, s3, hist, today, dow, prodOf = admgrProductOf, d
 function admgrAdjCutting(x) { return x.act === 'off' || x.act === 'half' || x.act === 'hold'; }
 function admgrAdjRows() {
   const A = admgrAlert; if (!A.h7 || !A.h3) { if (admgr.data && !admgr.demo) setTimeout(() => admgrPromoEnsure(), 0); return null; }
-  if (admgr.data && !admgr.demo) setTimeout(() => admgrAdjEnsure(), 0);   // 받은 지 30분 넘었으면 다시 (안에서 걸러냄) — 화면을 오래 열어 둬도 다른 사람·자정 예약이 바꾼 예산이 반영되게
+  if (admgr.data && !admgr.demo) setTimeout(() => { admgrAdjEnsure(); admgrSoldEnsure(); }, 0);   // 받은 지 30분 넘었으면 다시 (안에서 걸러냄) — 화면을 오래 열어 둬도 다른 사람·자정 예약이 바꾼 예산이 반영되게
   if (!A.adjHist) return null;
   const M = h => new Map(((h && h.campaigns) || []).flatMap(c => (c.adsets || []).map(s => [s.id, s])));
   const k = admgrKst(new Date().toISOString()), dow = k ? k.getUTCDay() : new Date().getDay();
@@ -488,10 +528,10 @@ function admgrAdjModal() {
   const res = x => x.act === 'off' ? '<b style="color:#b91c1c;">OFF</b>' : x.act === 'half' ? `<b style="color:#b45309;">절반 → ${man(x.to)}</b>` : x.act === 'back' ? `<b style="color:#2563eb;">원복 → ${man(x.to)}</b>` : `<b style="color:#15803d;">+${Math.round((x.to / x.from - 1) * 100)}% → ${man(x.to)}</b>`;
   const canOff = admgr.write.st && admgr.write.st.allowed && !admgr.demo && dnrbCan('toggle');   // 줄 끝 [OFF] — 절반·원복·증액 후보도 바로 끄기 임시 저장 (증액 후보 창과 같은 admgrFastOff · 2026-11-10 사용자 요청)
   const canHalf = admgr.write.st && admgr.write.st.allowed && !admgr.demo && dnrbCan('budget');   // OFF 줄 끝 [절반] — 끄지 않고 일예산 절반으로 임시 저장 (2026-11-17 사용자 요청)
-  const row = x => { const off = admgrSDraft[x.s.id] && admgrSDraft[x.s.id].status === 'PAUSED', pend = admgrDraft[x.s.id] || admgrSDraft[x.s.id], swap = off && x.act !== 'off';   // swap = 후보는 절반·증액인데 OFF로 임시 저장
+  const row = x => { const off = admgrSDraft[x.s.id] && admgrSDraft[x.s.id].status === 'PAUSED', pend = admgrDraft[x.s.id] || admgrSDraft[x.s.id], swap = off && x.act !== 'off', sd = x.act === 'up' ? admgrSoldCell(x.s.id) : { weak: false, html: '' };   // swap = 후보는 절반·증액인데 OFF로 임시 저장
     const hTo = admgrHalfOf(x.from), halved = x.act === 'off' && !off && admgrDraft[x.s.id] > 0;   // halved = 후보는 OFF인데 예산(절반)으로 임시 저장
-    return `<tr${pend ? ' style="opacity:.55;"' : ''}><td>${swap || halved ? '' : `<input type="checkbox" class="adj-ck m-ck" data-id="${esc(x.s.id)}" data-act="${x.act}" data-to="${x.to}" data-from="${x.from}" data-pd="${x.prodDrop ? 1 : ''}"${pend ? ' data-skip="1"' : ''} />`}</td>
-      <td class="name-cell" style="text-align:left;white-space:normal;min-width:240px;">${role(x)} ${esc(admgrBase(x.s.name))}<div style="color:#6b7280;font-size:.66rem;white-space:normal;">${esc(x.why)}${pend ? ` · <b style="color:#b45309;">${off ? 'OFF ' : halved ? '절반 ' : ''}임시 저장됨 · 아직 게시 전</b>` : ''}</div></td>
+    return `<tr${pend ? ' style="opacity:.55;"' : ''}><td>${swap || halved ? '' : `<input type="checkbox" class="adj-ck m-ck" data-id="${esc(x.s.id)}" data-act="${x.act}" data-to="${x.to}" data-from="${x.from}" data-pd="${x.prodDrop ? 1 : ''}"${pend || sd.weak ? ' data-skip="1"' : ''} />`}</td>
+      <td class="name-cell" style="text-align:left;white-space:normal;min-width:240px;">${role(x)} ${esc(admgrBase(x.s.name))}<div style="color:#6b7280;font-size:.66rem;white-space:normal;">${esc(x.why)}${pend ? ` · <b style="color:#b45309;">${off ? 'OFF ' : halved ? '절반 ' : ''}임시 저장됨 · 아직 게시 전</b>` : ''}</div>${sd.html}</td>
       <td data-l="7일" style="white-space:nowrap;"><b>${P(x.r7)}</b><div style="font-size:.7rem;color:#374151;line-height:1.5;">지출 <b>${man(x.sp7)}</b> · ${x.p7 || 0}건${x.p7 ? `<br>구매당 ${comma(Math.round(x.sp7 / x.p7))}` : ''}</div></td>
       <td data-l="3일" style="white-space:nowrap;">${P(x.r3)}<div style="font-size:.7rem;color:#374151;line-height:1.5;">지출 <b>${man(x.sp3)}</b> · ${x.p3 || 0}건${x.p3 ? `<br>구매당 ${comma(Math.round(x.sp3 / x.p3))}` : ''}</div></td>
       <td data-l="일예산" style="white-space:nowrap;">${man(x.from)}</td><td style="white-space:nowrap;">${swap ? '<b style="color:#b91c1c;">OFF</b>' : halved ? `<b style="color:#b45309;">절반 → ${man(admgrDraft[x.s.id])}</b>` : res(x)}</td>
@@ -501,7 +541,7 @@ function admgrAdjModal() {
   const sum = () => { let a = 0, b = 0; R.filter(x => ['off', 'half', 'back', 'up'].includes(x.act)).forEach(x => { a += x.from; b += x.act === 'off' && !admgrSDraft[x.s.id] && admgrDraft[x.s.id] > 0 ? admgrDraft[x.s.id] : (x.to || 0); }); return { a, b }; }, S = sum(), B = admgrBudgetTotal(false);
   const k = admgrKst(new Date().toISOString()), dow = k ? k.getUTCDay() : 1;
   $('abm-title').textContent = `예산 조정 후보 — ${fmtMD(todayStr(0))}`; $('abm-sub').style.display = 'none';
-  $('abm-body').innerHTML = `<div style="font-size:.74rem;color:#4b5563;line-height:1.6;">${admgrRuleFold(`어제까지 7일 <b>ROAS</b>로 골랐어요 (${admgrAttrTxt()}). 450% 미만 OFF · 450~900% 유지 · 900%↑ 증액(1100%↑ +30%). 450~550%는 11/13부터 절반 없이 유지해요. 7일 구매 10건↑인 세트는 350~450%여도 OFF 대신 절반(11/23부터 · 3일 뒤에도 450% 미만이면 OFF). 7일 구매 5건 또는 지출 5만원부터 판단 · 7일 450% 미만이어도 3일 550%↑·3건↑면 OFF 대신 절반(하루 지출 2만 미만 · 감액 이력 없을 때) · 오늘 구매가 당일 증액 기준 건수(4만↓ 2건 · 5~6만 3건 · 7~8만 4건 …)를 넘으면 OFF·절반은 내일 다시 · 표본 전인 소액 세트도 7일 지출 3만↑에 구매 0이거나 450% 미만이면 테스트 기준으로 OFF(450% 미만은 금·토·일 보류) · 돌기 시작한 지 3일 안 된 세트는 안 봄 · 상품 전체 3일 450% 미만(10건↑)이면 그 상품 유지 세트도 절반, 상품이 550%↑로 살아나면 원복 · 상품 3일 900%↑(20건↑)면 유지 세트도 +20%. 체크는 처음엔 전부 풀려 있어요 — 줄마다 체크하거나 맨 위 <b>[전체 선택]</b>. 체크한 것만 임시 저장에 들어가고, 상단 <b>[게시]</b>를 눌러야 Meta에 반영돼요. 절반·원복·증액 줄 끝 <b>[OFF]</b>는 그 세트를 끄기로 임시 저장(다시 누르면 취소). OFF 줄 끝 <b>[절반]</b>은 끄지 않고 일예산을 절반으로 임시 저장(다시 누르면 취소).`)}
+  $('abm-body').innerHTML = `<div style="font-size:.74rem;color:#4b5563;line-height:1.6;">${admgrRuleFold(`어제까지 7일 <b>ROAS</b>로 골랐어요 (${admgrAttrTxt()}). 450% 미만 OFF · 450~900% 유지 · 900%↑ 증액(1100%↑ +30%). 450~550%는 11/13부터 절반 없이 유지해요. 7일 구매 10건↑인 세트는 350~450%여도 OFF 대신 절반(11/23부터 · 3일 뒤에도 450% 미만이면 OFF). 7일 구매 5건 또는 지출 5만원부터 판단 · 7일 450% 미만이어도 3일 550%↑·3건↑면 OFF 대신 절반(하루 지출 2만 미만 · 감액 이력 없을 때) · 오늘 구매가 당일 증액 기준 건수(4만↓ 2건 · 5~6만 3건 · 7~8만 4건 …)를 넘으면 OFF·절반은 내일 다시 · 표본 전인 소액 세트도 7일 지출 3만↑에 구매 0이거나 450% 미만이면 테스트 기준으로 OFF(450% 미만은 금·토·일 보류) · 돌기 시작한 지 3일 안 된 세트는 안 봄 · 상품 전체 3일 450% 미만(10건↑)이면 그 상품 유지 세트도 절반, 상품이 550%↑로 살아나면 원복 · 상품 3일 900%↑(20건↑)면 유지 세트도 +20%. 체크는 처음엔 전부 풀려 있어요 — 줄마다 체크하거나 맨 위 <b>[전체 선택]</b>. 체크한 것만 임시 저장에 들어가고, 상단 <b>[게시]</b>를 눌러야 Meta에 반영돼요. 절반·원복·증액 줄 끝 <b>[OFF]</b>는 그 세트를 끄기로 임시 저장(다시 누르면 취소). OFF 줄 끝 <b>[절반]</b>은 끄지 않고 일예산을 절반으로 임시 저장(다시 누르면 취소). 증액 줄에는 그 상품의 7일 Meta 구매 수와 카페24 판매 수를 같이 보여줘요 — 카페24 판매가 Meta 구매의 절반 미만(상품 Meta 10건↑)이고 세트 클릭7일 ROAS 450% 미만이면 <b>실판매 확인</b> 표시가 붙고 [전체 선택]에서 빠져요(올리려면 그 줄을 직접 체크).`)}
       <div>후보 세트 지출 합 — 7일 ${admgrW(Math.round(R.filter(x => ['off', 'half', 'back', 'up'].includes(x.act)).reduce((a, x) => a + x.sp7, 0)))} · 3일 ${admgrW(Math.round(R.filter(x => ['off', 'half', 'back', 'up'].includes(x.act)).reduce((a, x) => a + x.sp3, 0)))}</div>
       <div>대상 세트 일예산 ${admgrW(S.a)} → ${admgrW(S.b)} · 켜진 일예산 전체 ${admgrW(B.total)} → 약 ${admgrW(B.total - S.a + S.b)}${dow === 5 || dow === 6 ? ' · 금·토요일엔 증액 후보를 내지 않아요' : ''}</div></div>
     ${admgrCkAllHtml()}
