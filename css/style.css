@@ -1017,6 +1017,7 @@ summary::-webkit-details-marker { display: none; }
   .m-rows td:nth-child(2) > div { font-weight: 400; font-size: 12px !important; margin-top: 2px; }
   .m-rows input[type="checkbox"] { width: 24px; height: 24px; margin: 2px 0 0; }
   .m-rows td:nth-child(7) button { min-height: 36px; padding: 6px 12px !important; font-size: 12px !important; }
+  .m-rows td:nth-child(7) details > div { grid-template-columns: auto !important; }   /* [더 보기] 버튼은 폰에선 한 줄에 하나 — 두 줄로 놓으면 결과 칸 금액이 가려짐 (2026-12-07) */
   /* 예약 목록: 5열 표 → 예약마다 2줄 (이름 / 현재 · 반영값 · 적용 시각 + 취소) — 2026-11-16 */
   .m-pend, .m-pend tbody { display: block; width: 100%; } .m-pend thead { display: none; }
   .m-pend tr { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "nm nm nm btn" "a b c btn"; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid #eef0f3; align-items: center; }

@@ -152,15 +152,22 @@ function admgrTestRowSets() {
   const vis = all.filter(a => !a.meta.hidden);
   const hid = all.filter(a => a.meta.hidden);
   const pvis = admgr.mk.filter === 'all' ? vis : vis.filter(a => admgrMakerPass(a.id, a.adset_id, a.adset_name));   // '만든 사람 ▾' 반영분 — 화면 칩·타일·표용 (vis는 리포트·퍼널 기준선이 쓰므로 그대로)
-  let rows = t.showHidden ? hid
-    : t.filter === 'all' ? pvis
-    : t.filter === 'req' ? pvis.filter(a => a.meta.asset_req_at)
-    : t.filter === 'gone' ? pvis.filter(a => a.gone)
-    : t.filter === 'judge' ? pvis.filter(a => ['off', 'good'].includes((admgrRecommend(a) || {}).k))
-    : pvis.filter(a => a.st === t.filter);
-  if (admgr.q) rows = rows.filter(a => (a.name + ' ' + a.adset_name).normalize('NFC').toLowerCase().includes(admgr.q.normalize('NFC')));
-  // 정렬을 안 골랐으면 '판정 필요 순': OFF·우수 후보 → 기준 미달 → 지켜보기 → 판정 끝난 것, 같은 급에선 D+ 큰 순
-  return { vis, pvis, hid, rows: rows.slice().sort(admgr.sort.length ? admgrCmp : admgrTJudgeCmp) };
+  /* rows(필터·검색·정렬)는 꺼내 쓸 때만 만든다 (2026-12-07): 정렬이 admgrRecommend를 1.4만 번 불러 한 번에 28ms — vis만 쓰는 곳(당일 증액의 승격 후보 · 테스트 OFF 후보 · 리포트)이
+     광고관리자를 그릴 때마다 이 값을 버리고 있었다. 화면 표·엑셀(rows를 쓰는 곳)은 예전과 같은 결과 */
+  const out = { vis, pvis, hid }; let sorted = null;
+  Object.defineProperty(out, 'rows', { enumerable: true, get() {
+    if (sorted) return sorted;
+    let rows = t.showHidden ? hid
+      : t.filter === 'all' ? pvis
+      : t.filter === 'req' ? pvis.filter(a => a.meta.asset_req_at)
+      : t.filter === 'gone' ? pvis.filter(a => a.gone)
+      : t.filter === 'judge' ? pvis.filter(a => ['off', 'good'].includes((admgrRecommend(a) || {}).k))
+      : pvis.filter(a => a.st === t.filter);
+    if (admgr.q) rows = rows.filter(a => (a.name + ' ' + a.adset_name).normalize('NFC').toLowerCase().includes(admgr.q.normalize('NFC')));
+    // 정렬을 안 골랐으면 '판정 필요 순': OFF·우수 후보 → 기준 미달 → 지켜보기 → 판정 끝난 것, 같은 급에선 D+ 큰 순
+    return (sorted = rows.slice().sort(admgr.sort.length ? admgrCmp : admgrTJudgeCmp));
+  } });
+  return out;
 }
 /* 엑셀 추출 — 지금 화면에 보이는 표 그대로 */
 async function admgrTestXlsx() {

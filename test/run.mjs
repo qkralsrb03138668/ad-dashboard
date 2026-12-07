@@ -1061,6 +1061,18 @@ test('admgrStepOf (12/7 [더 보기] −/+ 5천·1만): 누를 때마다 그만�
   assert.deepEqual([m(120000, -5000), m(m(120000, -5000), -10000), m(8000, -10000), m(1000, -5000)], [115000, 105000, 1000, 1000]);
   assert.deepEqual([m(120000, 5000), m(m(120000, 5000), 10000), m(295000, 10000), m(295000, 10000, 500000)], [125000, 135000, 300000, 305000]);
 });
+test('admgrFastItem·admgrFastKeep (12/7 증액 기록): 임시 저장만 한 새 기록이 덮어도 지금 예산과 맞는 옛 기록을 읽는다 — 되돌리기 후보가 안 사라짐', () => {
+  const keep = vm.runInContext('admgrFastKeep', ctx), item = b => vm.runInContext(`(function (bud) { const o = admgr.fast.boost; admgr.fast.boost = { items: { z: ${JSON.stringify(b)} } }; try { return admgrFastItem({ id: 'z', budget: bud }); } finally { admgr.fast.boost = o; } })`, ctx);
+  const old = { from: 15000, to: 30000, day: '2026-12-03', name: 'a' };
+  const J = JSON.stringify;   // vm 안에서 만든 객체라 구조만 비교
+  assert.equal(J(keep(old, 30000)), J({ prev: old }));                                   // 지금 예산(3만)과 맞는 기록을 달아 둠
+  assert.equal(J(keep({ from: 30000, to: 35000, day: 'd', name: 'a', prev: old }, 30000)), J({ prev: old }));   // 또 덮어도 게시 안 된 3.5만 기록이 아니라 맞는 쪽
+  assert.equal(J([keep(null, 30000), keep(old, 20000)]), '[{},{}]');
+  const nw = { from: 30000, to: 35000, day: '2026-12-07', name: 'a', prev: old };
+  assert.equal(item(nw)(30000).to, 30000);   // 게시 안 함(예산 그대로 3만) → 옛 기록
+  assert.equal(item(nw)(35000).to, 35000);   // 게시함 → 새 기록
+  assert.equal(item(old)(30000).day, '2026-12-03');
+});
 test('admgrRepeatPick (12/1 중복 경고에서 골라 빼기): 경고에 뜬 것 중 체크한 것만 — 경고에 없던 id·체크 안 한 것은 그대로', () => {
   const P = ctx.admgrRepeatPick;
   assert.deepEqual([...P(['a', 'b', 'c'], ['b', 'x'])], ['b']);

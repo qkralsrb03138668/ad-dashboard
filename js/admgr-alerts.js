@@ -29,7 +29,7 @@ function admgrBudgetTotal(drafts) {
 const admgrW = v => v >= 1e4 ? (Math.round(v / 1000) / 10).toLocaleString() + '만' : comma(v);
 function admgrAlertItems() {
   const cfg = admgrAlertCfg();
-  return admgrAlert.checks.flatMap(fn => { try { return fn(cfg) || []; } catch (e) { return []; } });
+  return admgrTestGoodHold(() => admgrAlert.checks.flatMap(fn => { try { return fn(cfg) || []; } catch (e) { return []; } }));   // 점검 한 바퀴 동안 승격 후보 목록은 한 번만 (2026-12-07)
 }
 function admgrAlertPanel() {
   if (!admgr.data || admgr.demo) return '';
@@ -535,14 +535,14 @@ function admgrAdjModal() {
   const canHalf = admgr.write.st && admgr.write.st.allowed && !admgr.demo && dnrbCan('budget');   // OFF 줄 끝 [절반] — 끄지 않고 일예산 절반으로 임시 저장 (2026-11-17 사용자 요청)
   const row = x => { const off = admgrSDraft[x.s.id] && admgrSDraft[x.s.id].status === 'PAUSED', pend = admgrDraft[x.s.id] || admgrSDraft[x.s.id], swap = off && x.act !== 'off', sd = x.act === 'up' ? admgrSoldCell(x.s.id) : { weak: false, html: '' };   // swap = 후보는 절반·증액인데 OFF로 임시 저장
     const hTo = admgrHalfOf(x.from), halved = x.act === 'off' && !off && admgrDraft[x.s.id] > 0;   // halved = 후보는 OFF인데 예산(절반)으로 임시 저장
-    const d = !off && admgrDraft[x.s.id] > 0 ? admgrDraft[x.s.id] : 0, up = x.act === 'up' || x.act === 'back', cut = d && d < x.from && d !== (x.act === 'off' ? hTo : x.to) && (x.act === 'off' || x.act === 'half' || x.act === 'back'), add = d && up && d > x.from && d !== x.to;   // cut·add = [더 보기]의 −/+ 5천·1만으로 바꾼 금액 (2026-12-07)
+    const d = !off && admgrDraft[x.s.id] > 0 ? admgrDraft[x.s.id] : 0, up = x.act === 'up' || x.act === 'back', chg = d && d !== x.from && d !== (x.act === 'off' ? hTo : x.to);   // chg = 후보 금액과 다르게 임시 저장된 금액([더 보기]의 −/+ 5천·1만 등) — 게시될 금액을 그대로 보여 준다 (2026-12-07)
     const more = canHalf && (x.act === 'off' || x.act === 'half' || up) && !off && x.from > 1000 ? admgrMoreHtml(x.s.id, x.act === 'back' ? 2 : up ? 1 : -1, d, 0) : '';
     return `<tr${pend ? ' style="opacity:.55;"' : ''}><td>${swap || halved ? '' : `<input type="checkbox" class="adj-ck m-ck" data-id="${esc(x.s.id)}" data-act="${x.act}" data-to="${x.to}" data-from="${x.from}" data-pd="${x.prodDrop ? 1 : ''}"${pend || sd.weak ? ' data-skip="1"' : ''} />`}</td>
       <td class="name-cell" style="text-align:left;white-space:normal;min-width:240px;">${role(x)} ${esc(admgrBase(x.s.name))}<div style="color:#6b7280;font-size:.66rem;white-space:normal;">${esc(x.why)}${pend ? ` · <b style="color:#b45309;">${off ? 'OFF ' : halved ? '절반 ' : ''}임시 저장됨 · 아직 게시 전</b>` : ''}</div>${sd.html}</td>
       <td data-l="7일" style="white-space:nowrap;"><b>${P(x.r7)}</b><div style="font-size:.7rem;color:#374151;line-height:1.5;">지출 <b>${man(x.sp7)}</b> · ${x.p7 || 0}건${x.p7 ? `<br>구매당 ${comma(Math.round(x.sp7 / x.p7))}` : ''}</div></td>
       <td data-l="3일" style="white-space:nowrap;">${P(x.r3)}<div style="font-size:.7rem;color:#374151;line-height:1.5;">지출 <b>${man(x.sp3)}</b> · ${x.p3 || 0}건${x.p3 ? `<br>구매당 ${comma(Math.round(x.sp3 / x.p3))}` : ''}</div></td>
-      <td data-l="일예산" style="white-space:nowrap;">${man(x.from)}</td><td style="white-space:nowrap;">${swap ? '<b style="color:#b91c1c;">OFF</b>' : cut ? `<b style="color:#b45309;">−${comma(x.from - d)} → ${man(d)}</b>` : add ? `<b style="color:#15803d;">+${comma(d - x.from)} → ${man(d)}</b>` : halved ? `<b style="color:#b45309;">절반 → ${man(admgrDraft[x.s.id])}</b>` : res(x)}</td>
-      <td>${canOff && (off || x.act !== 'off') ? `<button class="btn-ghost" style="padding:3px 8px;font-size:.66rem;white-space:nowrap;${off ? '' : 'color:#b91c1c;border-color:#fca5a5;'}" onclick="admgrFastOff('${esc(x.s.id)}',1)">${off ? 'OFF 취소' : 'OFF'}</button>` : ''}${canHalf && x.act === 'off' && (halved || (!pend && hTo)) ? `<button class="btn-ghost" style="padding:3px 8px;font-size:.66rem;white-space:nowrap;${halved ? '' : 'color:#b45309;border-color:#fcd34d;'}" title="끄지 않고 일예산을 절반(${man(hTo)})으로 — 임시 저장" onclick="admgrAdjHalf('${esc(x.s.id)}')">${halved ? (cut ? '감액 취소' : '절반 취소') : '절반'}</button>` : ''}${more}</td></tr>`; };
+      <td data-l="일예산" style="white-space:nowrap;">${man(x.from)}</td><td style="white-space:nowrap;">${swap ? '<b style="color:#b91c1c;">OFF</b>' : chg ? `<b style="color:${d > x.from ? '#15803d' : '#b45309'};">${d > x.from ? '+' : '−'}${comma(Math.abs(d - x.from))} → ${man(d)}</b>` : halved ? `<b style="color:#b45309;">절반 → ${man(admgrDraft[x.s.id])}</b>` : res(x)}</td>
+      <td>${canOff && (off || x.act !== 'off') ? `<button class="btn-ghost" style="padding:3px 8px;font-size:.66rem;white-space:nowrap;${off ? '' : 'color:#b91c1c;border-color:#fca5a5;'}" onclick="admgrFastOff('${esc(x.s.id)}',1)">${off ? 'OFF 취소' : 'OFF'}</button>` : ''}${canHalf && x.act === 'off' && (halved || (!pend && hTo)) ? `<button class="btn-ghost" style="padding:3px 8px;font-size:.66rem;white-space:nowrap;${halved ? '' : 'color:#b45309;border-color:#fcd34d;'}" title="끄지 않고 일예산을 절반(${man(hTo)})으로 — 임시 저장" onclick="admgrAdjHalf('${esc(x.s.id)}')">${halved ? (chg ? (d < x.from ? '감액 취소' : '취소') : '절반 취소') : '절반'}</button>` : ''}${more}</td></tr>`; };
   const sec = (k, t, c) => { const L = R.filter(x => x.act === k).sort((a, b) => k === 'up' ? b.r7 - a.r7 : a.r7 - b.r7); return L.length ? `<tr class="m-sec"><td colspan="7" style="text-align:left;padding-top:12px;font-weight:800;font-size:.8rem;color:${c};">${t} ${L.length}</td></tr>${L.map(row).join('')}` : ''; };
   const info = (k, t) => { const L = R.filter(x => x.act === k); return L.length ? `<details style="margin-top:8px;"><summary style="cursor:pointer;font-size:.74rem;color:#6b7280;">${t} ${L.length}개 (손대지 않음)</summary>${L.map(x => `<div style="font-size:.72rem;color:#6b7280;padding:2px 0;">${esc(admgrBase(x.s.name))} — ${line('7일', x.r7, x.sp7, x.p7)} · ${line('3일', x.r3, x.sp3, x.p3)} · ${esc(x.why)}</div>`).join('')}</details>` : ''; };
   const sum = () => { let a = 0, b = 0; R.filter(x => ['off', 'half', 'back', 'up'].includes(x.act)).forEach(x => { a += x.from; b += !admgrSDraft[x.s.id] && admgrDraft[x.s.id] > 0 ? admgrDraft[x.s.id] : (x.to || 0); }); return { a, b }; }, S = sum(), B = admgrBudgetTotal(false);
@@ -600,7 +600,7 @@ function admgrAdjStep(id, step, fast) {   // fast 0 = 예산 조정 후보 · 1 
     else if (isFast) {   // 연달아 눌러도 기록 저장은 마지막 금액으로 한 번
       admgrStepPend[id] = { from: r.budget, to, day: todayStr(0), name: admgrBase(r.name).slice(0, 60) }; clearTimeout(admgrStepT);
       admgrStepT = setTimeout(() => { const P = { ...admgrStepPend }; for (const k of Object.keys(P)) delete admgrStepPend[k];
-        if (Object.keys(P).length) admgrFastSave(d => Object.assign(d.items, P)).catch(() => toast('빠른 증액 기록 저장 실패 — 되돌리기 알림이 안 뜰 수 있어요')); }, 800); } }
+        if (Object.keys(P).length) admgrFastSave(d => { for (const k of Object.keys(P)) d.items[k] = { ...P[k], ...admgrFastKeep(d.items[k], P[k].from) }; }).catch(() => toast('빠른 증액 기록 저장 실패 — 되돌리기 알림이 안 뜰 수 있어요')); }, 800); } }
   lsSet('adc_admgr_draft', admgrDraft); lsSet('adc_admgr_sdraft', admgrSDraft);
   admgrAdjRedraw(fast % 2 === 1 ? admgrFastModal : admgrAdjModal);
 }

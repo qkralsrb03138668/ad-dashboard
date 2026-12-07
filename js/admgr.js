@@ -1433,9 +1433,13 @@ async function admgrFastEnsure() {
   F.loading = false;
 }
 function admgrFastSum(id, idx) { const F = admgr.fast; let sp = 0, p = 0, v = 0; for (const i of idx) { const x = F.days[i].get(id); if (x) { sp += x.sp; p += x.p; v += x.v || 0; } } return { sp, p, v, roas: sp > 0 ? v / sp : 0 }; }
-const admgrFastRecent = r => { const b = admgr.fast.boost && admgr.fast.boost.items && admgr.fast.boost.items[r.id]; return !!(b && b.day >= todayStr(-2) && r.budget === b.to); };   /* 기록은 '임시 저장에 넣기' 때 남으므로 지금 예산이 올린 값(to)일 때만 올린 것으로 본다 — 임시 저장만 하고 게시 안 한 세트가 게시한 것처럼 3일 쉬던 문제 (2026-11-06 사용자 요청). 게시 뒤 손으로 또 바꾼 건 Meta 예산 이력(admgrHistMoved)이 잡는다 */   // 최근 3일 안에 2배 올린 세트 — 다음 날 또 2배(이틀에 4배)는 백테스트에 없던 길, 3일 뒤 되돌리기 판정까지 쉰다 (2026-11-01)
+/* 증액 기록 읽기·쓰기 (2026-12-07): 기록은 임시 저장 때 남는데, 올린 뒤 이틀이 지난 '되돌리기' 줄에서 [더 보기] +를 눌렀다 취소하면 새 기록(to ≠ 지금 예산)이 옛 기록을 덮어
+   되돌리기 후보가 사라진다 → 덮기 전에 지금 예산과 맞는 기록을 prev로 달아 두고(admgrFastKeep), 읽을 때 지금 예산과 맞는 쪽을 쓴다(admgrFastItem) */
+const admgrFastItem = r => { const b = admgr.fast.boost && admgr.fast.boost.items && admgr.fast.boost.items[r.id]; return b && r.budget !== b.to && b.prev && r.budget === b.prev.to ? b.prev : b; };
+const admgrFastKeep = (old, budget) => { const b = old && old.to === budget ? old : old && old.prev && old.prev.to === budget ? old.prev : null; return b ? { prev: { from: b.from, to: b.to, day: b.day, name: b.name } } : {}; };
+const admgrFastRecent = r => { const b = admgrFastItem(r); return !!(b && b.day >= todayStr(-2) && r.budget === b.to); };   /* 기록은 '임시 저장에 넣기' 때 남으므로 지금 예산이 올린 값(to)일 때만 올린 것으로 본다 — 임시 저장만 하고 게시 안 한 세트가 게시한 것처럼 3일 쉬던 문제 (2026-11-06 사용자 요청). 게시 뒤 손으로 또 바꾼 건 Meta 예산 이력(admgrHistMoved)이 잡는다 */   // 최근 3일 안에 2배 올린 세트 — 다음 날 또 2배(이틀에 4배)는 백테스트에 없던 길, 3일 뒤 되돌리기 판정까지 쉰다 (2026-11-01)
 function admgrFastRevertOf(r) {   // 2배 올린 뒤 이틀이 지났고 그 이틀 ROAS가 550% 미만이면 {roas, from}
-  const F = admgr.fast, b = F.boost && F.boost.items && F.boost.items[r.id];
+  const F = admgr.fast, b = admgrFastItem(r);
   if (!b || !F.days || r.budget !== b.to || b.day > todayStr(-3) || b.day < todayStr(-7)) return null;
   const s = admgrFastSum(r.id, [1, 2]); if (!(s.sp > 0)) return null;   // 이틀 지출 없음(꺼짐 등) — 판단 안 함
   return s.roas < ADMGR_FAST.revertRoas ? { ...s, from: b.from } : null;
@@ -1473,7 +1477,7 @@ const admgrUpRecent = r => admgrFastRecent(r) || admgrHistMoved(r, 1);   // 최�
 const admgrCutRecent = r => admgrHistMoved(r, -1);
 /* 오늘 이미 올린 세트 (2026-11-24 사용자 확정): 연속 우수는 3일 쉼이 없지만 같은 날 두 번은 안 올린다 — 11/23 스완 플리츠 R3가 09:56 1.5→3→6만 · 13:09 6→12만(하루 8배).
    올린 직후에도 후보로 남아 있었다 (.insight-tmp/todayup-dup.mjs). 다음 날부터는 다시 매일 후보 */
-const admgrUpToday = r => { const b = admgr.fast.boost && admgr.fast.boost.items && admgr.fast.boost.items[r.id]; return !!(b && b.day === todayStr(0) && r.budget === b.to) || admgrHistMoved(r, 1, 0); };
+const admgrUpToday = r => { const b = admgrFastItem(r); return !!(b && b.day === todayStr(0) && r.budget === b.to) || admgrHistMoved(r, 1, 0); };
 /* 연속 우수 (2026-11-06 사용자 요청): 어제까지 3일 매일 지출이 있고 매일 ROAS 900%↑(ADMGR_ROAS.up) · 3일 구매 6건↑ → 올린 뒤 3일 쉼 없이, 오늘 구매 건수와 무관하게 매일 후보.
    썸머 클레르 릴스1(5/1~5/7 거의 매일 자정 증액 3→7→10→13→20만, 하루도 925% 밑 없음)처럼 키우는 길 — 하루라도 900% 밑이면 일반 규칙(3일 쉼)으로 돌아간다. 감액 뒤 3일 쉼·30만 상한·되돌리기는 그대로.
    .insight-tmp/streak-bt.mjs (2026-06~09 운영 ABO 세트): 해당 91회·58세트 → 다음 날 660%·다음 3일 597%(전체 547%), 다음 날 지출이 1.5배↑로 는 22회 724%. 3일 합 900%(매일 조건 없음)는 612%, 매일 1100%는 30회뿐 */
@@ -1539,7 +1543,7 @@ function admgrFastModal() {
     : k === 'clash' ? `<b style="color:#b45309;">그대로</b><div style="font-size:.64rem;color:#9ca3af;">7일 ${P(x.a.r7)}<br>예산 조정 ${(x.a.would || x.a.act) === 'off' ? 'OFF' : '절반'} 후보${x.a.act === 'hold' ? ' (오늘 구매로 보류)' : ''}</div>` : `<b style="color:#b45309;white-space:nowrap;">되돌리기 → ${man(x.to)}</b>`;
   const canOff = admgr.write.st && admgr.write.st.allowed && !admgr.demo && dnrbCan('toggle');   // 끄기는 토글과 같은 권한
   const row = (x, k) => { const r = x.r, off = admgrSDraft[r.id] && admgrSDraft[r.id].status === 'PAUSED', pend = off || admgrDraft[r.id] != null, sd = k === 'today' ? admgrSoldCell(r.id) : { weak: false, html: '' };
-    const d = !off && admgrDraft[r.id] > 0 ? admgrDraft[r.id] : 0, dir = k === 'today' ? 1 : k === 'back' ? 2 : 0, sg = Math.sign(d - r.budget), own = d && d !== x.to && (dir === 2 ? sg !== 0 : sg === dir);   // own = [더 보기]의 +/− 5천·1만으로 바꾼 금액 (2026-12-07 — 당일 증액 줄은 +, 되돌리기 줄은 +·− 둘 다, 겹침 줄은 없음)
+    const d = !off && admgrDraft[r.id] > 0 ? admgrDraft[r.id] : 0, dir = k === 'today' ? 1 : k === 'back' ? 2 : 0, sg = Math.sign(d - r.budget), own = d && d !== x.to && sg !== 0;   // own = 후보 금액과 다르게 임시 저장된 금액([더 보기]의 +/− 5천·1만 등) — 게시될 금액을 그대로 보여 준다 (2026-12-07 — 당일 증액 줄은 +, 되돌리기 줄은 +·− 둘 다, 겹침 줄은 버튼 없음)
     const more = dir && !off && r.budget > 1000 && admgr.write.st && admgr.write.st.allowed && !admgr.demo && dnrbCan('budget') ? admgrMoreHtml(r.id, dir, d, 1) : '';
     return `<tr${pend ? ' style="opacity:.55;"' : ''}><td>${off ? '' : `<input type="checkbox" class="fast-ck m-ck" data-id="${esc(r.id)}" data-k="${k}" data-to="${x.to}"${pend || k === 'clash' || sd.weak ? ' data-skip="1"' : ''} />`}</td>
       <td class="name-cell" style="text-align:left;white-space:normal;min-width:220px;">${esc(admgrBase(r.name))}${x.t && x.t.test ? ' <span class="status-badge badge-green" style="font-size:.58rem;">승격 후보</span>' : ''}${x.t && x.t.multi ? ' <span class="status-badge badge-blue" style="font-size:.58rem;">소액 · 7일 성적</span>' : ''}${x.t && x.t.streak ? ' <span class="status-badge badge-green" style="font-size:.58rem;">연속 우수 · 쉼 없음</span>' : ''}${pend ? `<div style="font-size:.64rem;color:#b45309;font-weight:700;">${off ? 'OFF ' : ''}임시 저장됨 · 아직 게시 전</div>` : ''}${sd.html}</td>
@@ -1573,7 +1577,7 @@ function admgrFastApply() {
   lsSet('adc_admgr_draft', admgrDraft);
   const day = todayStr(0);
   admgrFastSave(d => { for (const k of Object.keys(d.items)) if (d.items[k].day < todayStr(-10)) delete d.items[k];
-    for (const [r, to] of up) d.items[r.id] = { from: r.budget, to, day, name: admgrBase(r.name).slice(0, 60) };
+    for (const [r, to] of up) d.items[r.id] = { from: r.budget, to, day, name: admgrBase(r.name).slice(0, 60), ...admgrFastKeep(d.items[r.id], r.budget) };
     for (const [r] of back) delete d.items[r.id]; }).catch(() => toast('빠른 증액 기록 저장 실패 — 되돌리기 알림이 안 뜰 수 있어요'));
   closeModal('admgr-budget-modal');
   toast(`${[up.length ? `증액 ${up.length}개` : '', back.length ? `되돌리기 ${back.length}개` : ''].filter(Boolean).join(' · ')} 임시 저장 — 상단 '게시'로 반영${up.length ? ". 이틀 뒤 ROAS가 550% 미만이면 '되돌리기'에 올라와요" : ''}`);
