@@ -587,21 +587,22 @@ function admgrAdjHalf(id) {   // OFF 후보를 끄지 않고 절반으로 — �
    증액 후보 창(fast)에서 올리면 [체크한 것 임시 저장에 넣기]와 똑같이 fast_boost 기록을 남긴다 — 3일 쉼·되돌리기 판정이 그 기록(지금 예산 = to)을 본다 */
 const admgrAdjMore = new Set(), admgrStepPend = {}; let admgrStepT = 0;
 const admgrStepOf = (cur, step, max = 300000) => Math.min(max, Math.max(1000, cur + step));   // 1,000원 ~ 세트 상한 안에서만
-const admgrMoreHtml = (id, dir, d, fast) => `<details${admgrAdjMore.has(id) ? ' open' : ''} ontoggle="admgrAdjMore[this.open?'add':'delete']('${esc(id)}')" style="margin-top:4px;"><summary style="cursor:pointer;font-size:.64rem;color:#6b7280;white-space:nowrap;">더 보기</summary><div style="display:grid;grid-template-columns:${dir === 2 ? 'auto auto' : 'auto'};gap:3px;margin-top:3px;justify-content:start;">${(dir === 2 ? [5000, -5000, 10000, -10000] : [5000 * dir, 10000 * dir]).map(v => `<button class="btn-ghost" style="padding:3px 8px;font-size:.66rem;white-space:nowrap;${v > 0 ? 'color:#15803d;border-color:#86efac;' : 'color:#b45309;border-color:#fcd34d;'}" title="누를 때마다 ${comma(Math.abs(v))}원씩 더 ${v > 0 ? '올려' : '줄여'} 임시 저장" onclick="admgrAdjStep('${esc(id)}',${v},${dir === 2 ? 2 : fast})">${v > 0 ? '+' : '−'}${comma(Math.abs(v))}</button>`).join('')}${d ? `<button class="btn-ghost" style="padding:3px 8px;font-size:.66rem;white-space:nowrap;" onclick="admgrAdjStep('${esc(id)}',0,${fast})">${dir === 2 ? '' : dir > 0 ? '증액 ' : '감액 '}취소</button>` : ''}</div></details>`;   // dir 1 = +만 · -1 = −만 · 2 = 둘 다(원복 줄)
-function admgrAdjStep(id, step, fast) {   // fast 0 = 예산 조정 후보 · 1 = 증액 후보 창 · 2 = 예산 조정 후보의 원복 줄(+·− 둘 다 — 방향을 바꿔도 임시 저장 금액에서 이어서)
+const admgrMoreHtml = (id, dir, d, fast) => `<details${admgrAdjMore.has(id) ? ' open' : ''} ontoggle="admgrAdjMore[this.open?'add':'delete']('${esc(id)}')" style="margin-top:4px;"><summary style="cursor:pointer;font-size:.64rem;color:#6b7280;white-space:nowrap;">더 보기</summary><div style="display:grid;grid-template-columns:${dir === 2 ? 'auto auto' : 'auto'};gap:3px;margin-top:3px;justify-content:start;">${(dir === 2 ? [5000, -5000, 10000, -10000] : [5000 * dir, 10000 * dir]).map(v => `<button class="btn-ghost" style="padding:3px 8px;font-size:.66rem;white-space:nowrap;${v > 0 ? 'color:#15803d;border-color:#86efac;' : 'color:#b45309;border-color:#fcd34d;'}" title="누를 때마다 ${comma(Math.abs(v))}원씩 더 ${v > 0 ? '올려' : '줄여'} 임시 저장" onclick="admgrAdjStep('${esc(id)}',${v},${fast + (dir === 2 ? 2 : 0)})">${v > 0 ? '+' : '−'}${comma(Math.abs(v))}</button>`).join('')}${d ? `<button class="btn-ghost" style="padding:3px 8px;font-size:.66rem;white-space:nowrap;" onclick="admgrAdjStep('${esc(id)}',0,${fast + (dir === 2 ? 2 : 0)})">${dir === 2 ? '' : dir > 0 ? '증액 ' : '감액 '}취소</button>` : ''}</div></details>`;   // dir 1 = +만 · -1 = −만 · 2 = 둘 다(원복 줄 · 증액 후보 창 되돌리기 줄)
+function admgrAdjStep(id, step, fast) {   // fast 0 = 예산 조정 후보 · 1 = 증액 후보 창 · +2 = +·− 둘 다 있는 줄(원복 2 · 되돌리기 3 — 방향을 바꿔도 임시 저장 금액에서 이어서)
   const r = admgrRows().sets.find(x => x.id === id); if (!r) return;
   if (!step) { delete admgrDraft[id]; delete admgrStepPend[id]; toast('임시 저장을 취소했어요'); }
   else if (!(r.budget > 1000)) { toast('세트 예산이 없어서(캠페인 예산) 바꿀 수 없어요'); return; }
-  else { const dr = admgrDraft[id], both = fast === 2, cur = dr > 0 && (both || (step < 0 ? dr < r.budget : dr > r.budget)) ? dr : r.budget, max = (admgr.write.st && admgr.write.st.max_budget) || 300000, to = admgrStepOf(cur, step, max);
+  else { const dr = admgrDraft[id], both = fast >= 2, isFast = fast % 2 === 1, cur = dr > 0 && (both || (step < 0 ? dr < r.budget : dr > r.budget)) ? dr : r.budget, max = (admgr.write.st && admgr.write.st.max_budget) || 300000, to = admgrStepOf(cur, step, max);
     if (to === cur) { toast(step < 0 ? '1,000원보다 더 줄일 수 없어요' : `세트 상한(${comma(max)}원)보다 더 올릴 수 없어요`); return; }
     if (to === r.budget) { delete admgrDraft[id]; toast('지금 일예산과 같아져서 임시 저장을 지웠어요'); }   // +와 −를 오가다 제자리로 온 경우(원복 줄)
     else { admgrDraft[id] = to; delete admgrSDraft[id]; toast(`${admgrW(r.budget)} → ${admgrW(to)} 임시 저장 — 상단 '게시'로 반영`); }
-    if (fast === 1 && step > 0) {   // 연달아 눌러도 기록 저장은 마지막 금액으로 한 번
+    if (isFast && to <= r.budget) delete admgrStepPend[id];   // 올린 게 아니면 증액 기록을 남기지 않는다
+    else if (isFast) {   // 연달아 눌러도 기록 저장은 마지막 금액으로 한 번
       admgrStepPend[id] = { from: r.budget, to, day: todayStr(0), name: admgrBase(r.name).slice(0, 60) }; clearTimeout(admgrStepT);
       admgrStepT = setTimeout(() => { const P = { ...admgrStepPend }; for (const k of Object.keys(P)) delete admgrStepPend[k];
         if (Object.keys(P).length) admgrFastSave(d => Object.assign(d.items, P)).catch(() => toast('빠른 증액 기록 저장 실패 — 되돌리기 알림이 안 뜰 수 있어요')); }, 800); } }
   lsSet('adc_admgr_draft', admgrDraft); lsSet('adc_admgr_sdraft', admgrSDraft);
-  admgrAdjRedraw(fast === 1 ? admgrFastModal : admgrAdjModal);
+  admgrAdjRedraw(fast % 2 === 1 ? admgrFastModal : admgrAdjModal);
 }
 function admgrAdjApply() {
   if (!document.querySelector('#abm-body .adj-ck:checked')) { toast('체크한 세트가 없어요 — 줄을 체크하거나 맨 위 [전체 선택]을 누르세요'); return; }
