@@ -1056,9 +1056,10 @@ test('admgrHalfOf (11/17 OFF 후보 [절반]): 일예산 절반을 천 원 단�
   const h = vm.runInContext('admgrHalfOf', ctx);
   assert.deepEqual([30000, 15000, 2000, 1500, 0, undefined].map(h), [15000, 8000, 1000, 0, 0, 0]);
 });
-test('admgrMinusOf (12/7 [더 보기] −5천·−1만): 누를 때마다 그만큼 더 빼고 1,000원 밑으로는 안 내림', () => {
-  const m = vm.runInContext('admgrMinusOf', ctx);
-  assert.deepEqual([m(120000, 5000), m(m(120000, 5000), 10000), m(8000, 10000), m(1000, 5000)], [115000, 105000, 1000, 1000]);
+test('admgrStepOf (12/7 [더 보기] −/+ 5천·1만): 누를 때마다 그만큼 더 빼거나 더하고 1,000원 ~ 세트 상한을 안 벗어남', () => {
+  const m = vm.runInContext('admgrStepOf', ctx);
+  assert.deepEqual([m(120000, -5000), m(m(120000, -5000), -10000), m(8000, -10000), m(1000, -5000)], [115000, 105000, 1000, 1000]);
+  assert.deepEqual([m(120000, 5000), m(m(120000, 5000), 10000), m(295000, 10000), m(295000, 10000, 500000)], [125000, 135000, 300000, 305000]);
 });
 test('admgrRepeatPick (12/1 중복 경고에서 골라 빼기): 경고에 뜬 것 중 체크한 것만 — 경고에 없던 id·체크 안 한 것은 그대로', () => {
   const P = ctx.admgrRepeatPick;
