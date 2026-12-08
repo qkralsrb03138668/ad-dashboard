@@ -36,7 +36,11 @@ const whoName = (name, id) => name || (id === 'dash-key' ? '관리자' : String(
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeUrl = u => /^https?:\/\//i.test(String(u || '')) ? String(u) : '';   // href엔 http(s)만 (javascript: 차단)
 const comma = n => (Math.round(n) || 0).toLocaleString('ko-KR');
-const won = n => comma(n) + '원';
+/* 금액 단위 — 국내는 늘 원. 일본 계정을 볼 때만 그 계정 통화(엔이면 ¥·엔)로 (ACCT_CUR은 광고관리자가 일본 데이터를 받을 때 채움) */
+let ACCT_CUR = 'KRW';
+const curSym = () => ACCT_CUR === 'KRW' ? '₩' : ACCT_CUR === 'JPY' ? '¥' : ACCT_CUR + ' ';
+const curUnit = () => ACCT_CUR === 'KRW' ? '원' : ACCT_CUR === 'JPY' ? '엔' : ' ' + ACCT_CUR;
+const won = n => ACCT_CUR === 'KRW' ? comma(n) + '원' : curSym() + comma(n);
 function todayStr(offset) {
   const d = new Date(); d.setDate(d.getDate() + (offset || 0));
   return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
@@ -78,8 +82,15 @@ const _scriptLoads = {};
 function loadScript(src) {
   return _scriptLoads[src] || (_scriptLoads[src] = new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.crossOrigin = 'anonymous'; s.onload = ok; s.onerror = () => { delete _scriptLoads[src]; no(new Error('스크립트 로드 실패: ' + src)); }; document.head.appendChild(s); }));
 }
-function lsGet(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch(e) { return d; } }
-function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) { toast('저장 실패 — 저장 공간이 가득 찼을 수 있어요'); } }
+/* 계정 전환 (2026-12-08 · 1단계 = 일본은 보기 전용): ACCT '' = 국내 · 'jp' = 일본 광고 계정.
+   전환은 화면을 새로 열어서 한다 — 국내 상태(임시 저장·알림판·선택)가 일본 화면에 한 조각도 남지 않게. 표시(adc_acct)는 한 번 읽고 지우므로 그냥 새로고침하면 늘 국내.
+   광고관리자 저장 키(adc_admgr_*)는 계정별로 따로(jp:adc_admgr_*) · 일본에서 다른 메뉴를 누르면 국내로 돌아가 그 메뉴를 연다(showMenu) · 서버 호출 잠금은 sbCall */
+const ssTake = k => { try { const v = sessionStorage.getItem(k); sessionStorage.removeItem(k); return v; } catch (e) { return null; } };
+let ACCT = ssTake('adc_acct') === 'jp' ? 'jp' : '';
+const acctKey = (k, a = ACCT) => a && k.startsWith('adc_admgr_') ? a + ':' + k : k;
+function acctSwitch(a, menu) { try { if (a) sessionStorage.setItem('adc_acct', a); sessionStorage.setItem('adc_menu', menu || 'admgr'); } catch (e) { /* 저장이 막혀 있으면 국내 첫 화면으로 열림 */ } location.reload(); }
+function lsGet(k, d) { try { const v = JSON.parse(localStorage.getItem(acctKey(k))); return v ?? d; } catch(e) { return d; } }
+function lsSet(k, v) { try { localStorage.setItem(acctKey(k), JSON.stringify(v)); } catch(e) { toast('저장 실패 — 저장 공간이 가득 찼을 수 있어요'); } }
 
 let creatives = lsGet(LS.cre, []);
 let records   = lsGet(LS.rec, []);   // {cid, date:'YYYY-MM-DD', spend, imp, clicks, purch, value}
@@ -164,6 +175,7 @@ function menuDrawer(open) {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('menu-open')) menuDrawer(false); });
 function showMenu(key) {
   if (key !== 'mycre' && key !== 'bydate' && key !== 'brief' && typeof dnrbPerms === 'function' && dnrbPerms() && !(dnrbPerms().menus || []).includes(key)) { toast('이 메뉴는 권한이 없어요'); return; }   // 내 소재 성과는 로그인한 누구나 (돈이 안 보이는 화면)
+  if (ACCT && key !== 'admgr') return acctSwitch('', key);   // 일본 계정은 광고관리자만 — 다른 메뉴는 국내로 돌아가서 연다
   menuDrawer(false);
   curMenu = key;
   if ((key === 'home' || key === 'compare') && $('mg-analysis').style.display === 'none') menuGroupToggle('analysis', true);   // 접힌 묶음 안 메뉴로 가면 펼쳐서 활성 표시가 보이게
@@ -241,7 +253,7 @@ function backupPayload() {
 async function backupToServer(force) {
   const today = todayStr(0);
   if (!force && lsGet('adc_backup_day', '') === today) return null;   // 하루 1회
-  if (!admgrCfg() || !AUTH.me) return null;
+  if (!admgrCfg() || !AUTH.me || ACCT) return null;   // 일본 화면에선 백업 안 함(쓰기 잠금) — 국내로 돌아오면 그때
   if (!force) { if (lsGet('adc_backup_try', '') === today) return null; lsSet('adc_backup_try', today); }   // 실패(한도 초과·오프라인)해도 그날은 다시 안 보낸다 — 접속마다 MB급 POST 반복 방지 (2026-10-26 점검)
   const d = await sbCall('client-log', { action: 'backup' }, { payload: backupPayload() });
   lsSet('adc_backup_day', today);
@@ -261,6 +273,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   updateHdr();
   menuGroupToggle('analysis', !!lsGet('adc_mg_analysis', false));
   await authInit();    // 로그인(워크스페이스 자동 로그인 포함)을 먼저 — 첫 화면 요청이 로그인 전에 나가 401 → 새 세션을 지우던 경합 (2026-10-27)
-  showMenu('ptest');   // 첫 화면 = 소재 업로드 (2026-09-11: 분석 메뉴는 CSV 기반 옛 기능이라 접어 둠)
+  const m0 = ssTake('adc_menu');   // 계정 전환으로 새로 열린 경우 — 보던 메뉴로
+  showMenu(m0 && $('sec-' + (ADMGR_SOLO[m0] ? 'admgr' : m0)) ? m0 : 'ptest');   // 첫 화면 = 소재 업로드 (2026-09-11: 분석 메뉴는 CSV 기반 옛 기능이라 접어 둠)
   backupToServer().then(d => { if (d) console.info('서버 백업 완료', d.day, d.bytes + 'B'); }).catch(e => console.warn('서버 백업 실패', e.message));   // 하루 1회, 실패해도 조용히(콘솔만)
 });

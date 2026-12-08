@@ -1133,6 +1133,32 @@ test('bydateRetest: 하루 넘게 꺼졌다 켠 것만, 켠 뒤 14일까지', ()
   assert.equal(f({}, now), false);
 });
 
+/* 계정 전환 (2026-12-08): 일본 = 보기 전용. 저장 키는 계정별로 따로, 서버 호출은 Meta 읽기만 acct를 붙여 나가고 나머지는 막힌다 */
+await (async () => {
+  const sbCall = g('sbCall'), acctKey = g('acctKey'), setAcct = a => vm.runInContext(`ACCT = '${a}'`, ctx);
+  const rejects = async (fn, re) => { let m = ''; try { await fn(); } catch (e) { m = e.message; } assert.match(m, re); };
+  assert.equal(acctKey('adc_admgr_draft', ''), 'adc_admgr_draft'); assert.equal(acctKey('adc_admgr_draft', 'jp'), 'jp:adc_admgr_draft'); assert.equal(acctKey('adc_reg_tags', 'jp'), 'adc_reg_tags');   // 광고관리자 키만 가른다
+  let urls = []; ctx.fetch = async (url) => { urls.push(String(url)); return { ok: true, status: 200, text: async () => '{"campaigns":[],"acct":"jp"}' }; };
+  await sbCall('meta-ads', { action: 'hierarchy', preset: 'today' }); assert.ok(!urls[0].includes('acct='));   // 국내: 요청이 전과 같다
+  setAcct('jp');
+  try {
+    g('lsSet')('adc_admgr_draft', { a: 1 }); assert.equal(store['jp:adc_admgr_draft'], '{"a":1}'); assert.equal(g('dnrbCan')('budget'), false);
+    urls = []; await sbCall('meta-ads', { action: 'hierarchy', preset: 'today' }); assert.ok(urls[0].includes('acct=jp'));
+    await rejects(() => sbCall('meta-budget', { action: 'status' }), /보기 전용/);                       // 예산 함수는 읽기도 안 나감
+    await rejects(() => sbCall('meta-upload', { action: 'marker_sync' }, {}), /보기 전용/);
+    await rejects(() => sbCall('meta-ads', { action: 'state_save' }, { rows: [] }), /보기 전용/);         // Meta 읽기 함수라도 쓰기는 막힘
+    await rejects(() => sbCall('meta-ads', { action: 'testads' }), /보기 전용/);                          // 허용 목록 밖 액션
+    await rejects(() => sbCall('client-log', { action: 'state_set' }, { key: 'k' }), /보기 전용/);        // 공유 설정 쓰기
+    assert.equal(urls.length, 1);                                                                         // 막힌 요청은 서버로 안 나갔다
+    ctx.fetch = async () => ({ ok: true, status: 200, text: async () => '{"campaigns":[{"id":"1"}]}' });   // 배포 전 서버: 일본 표시 없이 국내 숫자를 돌려줌
+    await rejects(() => sbCall('meta-ads', { action: 'hierarchy' }), /아직 연결 전/);
+    ctx.fetch = async () => ({ ok: true, status: 200, text: async () => '{"error":"not_connected","message":"일본 광고 계정이 아직 연결 전이에요","acct":"jp"}' });
+    await rejects(() => sbCall('meta-ads', { action: 'hierarchy' }), /아직 연결 전/);
+  } finally { setAcct(''); delete store['jp:adc_admgr_draft']; }
+  assert.equal(g('dnrbCan')('budget'), true);
+  n++; console.log('  ✓ 계정 전환(12/8): 저장 키 분리 · 일본은 Meta 읽기만 acct=jp로 · 예산/업로드/쓰기 차단 · 배포 전 서버 응답은 연결 전으로');
+})();
+
 console.log(`\n모두 통과 (${n}개)`);
 
 function loadSource() {

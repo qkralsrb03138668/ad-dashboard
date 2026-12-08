@@ -14,7 +14,7 @@
 //   ② 60초 캐시 = 호출 한도 방어선 (원본에서 "User request limit reached" 실사고)
 //   ③ 하향식 조립 — /ads 무필터 500 한도 잘림으로 캠페인 통째 누락 사고를 피하는 구조
 // ═══════════════════════════════════════════════
-import { cacheGet, cacheGetAny, cacheSet, getAuth, dbRest, handleOptions, json, maskTok } from "../_shared/util.ts";
+import { cacheGet as cacheGet0, cacheGetAny as cacheGetAny0, cacheSet as cacheSet0, getAuth, dbRest, handleOptions, json, maskTok } from "../_shared/util.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const GRAPH = "https://graph.facebook.com/v23.0";
@@ -24,11 +24,20 @@ const GRAPH = "https://graph.facebook.com/v23.0";
 // ② 한도 초과 오류(코드 4/17/32/613/80xxx)면 쿨다운(Meta가 알려준 시간, 없으면 10분)을 기록하고, 그동안은 Meta를 부르지 않고 마지막 데이터(stale)를 돌려준다
 // ③ 오류가 나도 마지막 데이터가 있으면 stale 표시로 반환 → 화면이 비지 않는다
 type Usage = { pct: number; regain: number; at: string; detail: Record<string, unknown> };
-let lastUsage: Usage | null = null;
-const reqCtx = new AsyncLocalStorage<{ key: string }>();   // 요청별 저장소 (2026-10-26 점검: 모듈 전역이라 동시 요청끼리 키가 섞였다)
+const reqCtx = new AsyncLocalStorage<{ key: string; acct: string }>();   // 요청별 저장소 (2026-10-26 점검: 모듈 전역이라 동시 요청끼리 키가 섞였다)
 let curKeyFallback = "";   // 요청 컨텍스트 밖(없을 일은 없지만)에서의 안전망
 const setCurKey = (k: string) => { const c = reqCtx.getStore(); if (c) c.key = k; else curKeyFallback = k; };   // 현재 처리 중인 액션의 캐시 키 (오류 시 stale 반환용)
 const curKey = () => reqCtx.getStore()?.key ?? curKeyFallback;
+/* 계정 전환 1단계 (2026-12-08): ?acct=jp = 일본 광고 계정(META_AD_ACCOUNT_ID_JP), 보기 전용. 캐시 키·사용량·쿨다운을 계정별로 갈라 국내 것과 섞이지 않게 한다.
+   국내 요청은 acct가 빈 문자열이라 키·동작이 전과 똑같다 */
+const acctOf = () => reqCtx.getStore()?.acct ?? "";
+const ak = (k: string) => (acctOf() ? `${acctOf()}:${k}` : k);
+const cacheGet = (k: string, ttl: number) => cacheGet0(ak(k), ttl);
+const cacheGetAny = (k: string) => cacheGetAny0(ak(k));
+const cacheSet = (k: string, v: unknown) => cacheSet0(ak(k), v);
+const usageBy: Record<string, Usage | null> = {};
+const U = { get v(): Usage | null { return usageBy[acctOf()] ?? null; }, set v(x: Usage | null) { usageBy[acctOf()] = x; } };   // 사용량(%)은 광고 계정마다 따로
+const JP_ACTIONS = ["hierarchy", "usage", "budgethistory", "creatives", "preview", "adstats", "adcopy", "targeting", "hourlystats"];   // 일본 계정에 열어 둔 액션 — 전부 읽기, 우리 DB에 쓰는 것 없음
 function readUsage(res: Response) {
   let pct = 0, regain = 0; const detail: Record<string, unknown> = {};
   for (const h of ["x-business-use-case-usage", "x-ad-account-usage", "x-fb-ads-insights-throttle", "x-app-usage"]) {
@@ -49,9 +58,9 @@ function readUsage(res: Response) {
     } catch { /* 헤더 형식이 바뀌어도 무해 */ }
   }
   if (Object.keys(detail).length) {
-    const prev = lastUsage; lastUsage = { pct, regain, at: new Date().toISOString(), detail };
+    const prev = U.v; U.v = { pct, regain, at: new Date().toISOString(), detail };
     // 저장은 60초에 1회, 또는 사용률이 5%p 넘게 움직였거나 회복 대기 시간이 생겼을 때만 — Meta 호출마다 DB 쓰기 2건이 붙던 것 (2026-10-26 점검)
-    if (!prev || Date.now() - usagePersistAt > 60_000 || Math.abs(prev.pct - pct) >= 5 || (regain > 0) !== (prev.regain > 0)) { usagePersistAt = Date.now(); cacheSet("meta:usage", lastUsage).catch(() => {}); }
+    if (!prev || Date.now() - usagePersistAt > 60_000 || Math.abs(prev.pct - pct) >= 5 || (regain > 0) !== (prev.regain > 0)) { usagePersistAt = Date.now(); cacheSet("meta:usage", U.v).catch(() => {}); }
   }
 }
 let usagePersistAt = 0;
@@ -80,20 +89,20 @@ async function cooldownInfo(): Promise<{ until: string | null; error: string | n
   return { until: cd?.until && new Date(cd.until).getTime() > Date.now() ? cd.until : null, error: cd?.error ?? null, at: cd?.set_at ?? null, key: cd?.key ?? null };
 }
 async function setCooldown(e?: unknown): Promise<string> {
-  const mins = Math.max(5, Math.min(60, lastUsage?.regain || 10));
+  const mins = Math.max(5, Math.min(60, U.v?.regain || 10));
   const until = new Date(Date.now() + mins * 60_000).toISOString();
   const err = e ? `${(e as { code?: number })?.code ?? ""} ${String((e as Error)?.message ?? e)}`.trim().slice(0, 300) : "";
-  await cacheSet("meta:cooldown", { until, set_at: new Date().toISOString(), error: err, key: curKey(), usage_pct: lastUsage?.pct ?? null });
+  await cacheSet("meta:cooldown", { until, set_at: new Date().toISOString(), error: err, key: curKey(), usage_pct: U.v?.pct ?? null });
   return until;
 }
 function withMeta(body: unknown, meta: Record<string, unknown>): Response {
-  return json({ ...(body as Record<string, unknown>), _meta: { usage_pct: lastUsage?.pct ?? null, ...meta } });
+  return json({ ...(body as Record<string, unknown>), _meta: { usage_pct: U.v?.pct ?? null, ...meta } });
 }
 // 액션 시작 시: 캐시가 살아 있으면 그것, 쿨다운 중이면 마지막 데이터(stale), 아니면 null(→ Meta 호출 진행)
 async function metaPre(key: string, ttlMs: number): Promise<Response | null> {
   setCurKey(key);
-  if (!lastUsage) lastUsage = (await cacheGetAny("meta:usage")) as Usage | null;
-  const ttl = (lastUsage?.pct ?? 0) >= 80 ? ttlMs * 3 : ttlMs;
+  if (!U.v) U.v = (await cacheGetAny("meta:usage")) as Usage | null;
+  const ttl = (U.v?.pct ?? 0) >= 80 ? ttlMs * 3 : ttlMs;
   const fresh = await cacheGet(key, ttl);
   if (fresh) return withMeta(fresh, { cached: true, ...(await syncInfo()) });   // sync_at: 화면 배너 "서버 자동 수집" 표시용
   const until = await cooldownUntil();
@@ -102,8 +111,9 @@ async function metaPre(key: string, ttlMs: number): Promise<Response | null> {
 }
 
 function creds(): { token: string; account: string } | null {
-  const token = Deno.env.get("META_ACCESS_TOKEN") ?? "";
-  let account = Deno.env.get("META_AD_ACCOUNT_ID") ?? "";
+  const sfx = acctOf() ? "_" + acctOf().toUpperCase() : "";   // 일본: META_AD_ACCOUNT_ID_JP (토큰은 META_ACCESS_TOKEN_JP가 있으면 그것, 없으면 국내 토큰 — 같은 시스템 사용자에 새 계정 권한만 주면 됨)
+  const token = (sfx && Deno.env.get("META_ACCESS_TOKEN" + sfx)) || (Deno.env.get("META_ACCESS_TOKEN") ?? "");
+  let account = Deno.env.get("META_AD_ACCOUNT_ID" + sfx) ?? "";
   if (!token || !account) return null;
   if (!account.startsWith("act_")) account = "act_" + account;
   return { token, account };
@@ -811,7 +821,16 @@ async function buildMycre(c: Creds, today: string, camps: { id: string; name: st
   return { fetched_at: new Date().toISOString(), scope: camps.map((x) => x.name || x.id), range: range ? { since: range.since, until: range.until, label: range.label } : null, ads: out };
 }
 
-Deno.serve((req) => reqCtx.run({ key: "" }, () => handle(req)));
+Deno.serve((req) => {
+  const acct = new URL(req.url).searchParams.get("acct") === "jp" ? "jp" : "";
+  return reqCtx.run({ key: "", acct }, async () => {
+    const r = await handle(req);
+    if (!acct || req.method === "OPTIONS") return r;
+    // 일본 요청의 모든 응답에 acct를 찍는다 — 화면은 이 표시가 없으면(= 이 코드가 배포되기 전 서버) 국내 숫자를 일본이라고 보여주지 않고 '연결 전'으로 처리
+    const b = await r.clone().json().catch(() => null);
+    return b && typeof b === "object" && !Array.isArray(b) ? json({ ...b, acct }, r.status) : r;
+  });
+});
 async function handle(req: Request): Promise<Response> {
   const opt = handleOptions(req);
   if (opt) return opt;
@@ -819,6 +838,7 @@ async function handle(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const action = url.searchParams.get("action") ?? "hierarchy";
   // sync는 pg_cron이 부르는 경로 — 접근키 대신 cron 비밀 헤더 (meta-budget의 run/snapshot과 동일 방식)
+  if (acctOf() && !JP_ACTIONS.includes(action)) return json({ error: "일본 계정은 아직 보기 전용이에요 (이 기능은 국내 계정만)" }, 400);
   if (action === "sync") {
     const secret = Deno.env.get("CRON_SECRET") ?? "";
     if (!secret || req.headers.get("x-cron-secret") !== secret) return json({ error: "권한 없음" }, 403);
@@ -840,14 +860,14 @@ async function handle(req: Request): Promise<Response> {
 
   // Meta 사용량·쿨다운 상태 (우리 서버만 조회 — Meta 호출 없음)
   if (action === "usage") {
-    if (!lastUsage) lastUsage = (await cacheGetAny("meta:usage")) as Usage | null;
+    if (!U.v) U.v = (await cacheGetAny("meta:usage")) as Usage | null;
     const cd = await cooldownInfo();
-    return json({ usage_pct: lastUsage?.pct ?? null, usage_at: lastUsage?.at ?? null, cooldown_until: cd.until, cooldown_error: cd.error, cooldown_at: cd.at, cooldown_key: cd.key });
+    return json({ usage_pct: U.v?.pct ?? null, usage_at: U.v?.at ?? null, cooldown_until: cd.until, cooldown_error: cd.error, cooldown_at: cd.at, cooldown_key: cd.key });
   }
 
   const c = creds();
   if (!c) {
-    return json({ error: "not_connected", message: "Meta 연동이 설정되지 않았습니다 (META_ACCESS_TOKEN / META_AD_ACCOUNT_ID)" }, 200);
+    return json({ error: "not_connected", message: acctOf() ? "일본 광고 계정이 아직 연결 전이에요 (서버에 META_AD_ACCOUNT_ID_JP를 넣어 주세요)" : "Meta 연동이 설정되지 않았습니다 (META_ACCESS_TOKEN / META_AD_ACCOUNT_ID)" }, 200);
   }
 
   try {
@@ -887,7 +907,7 @@ async function handle(req: Request): Promise<Response> {
         }
       }
       } catch (e) { if (isRateLimit(e)) throw e; console.error("sync 부가 수집 실패(핵심 수집은 완료):", String(e).slice(0, 300)); }
-      return json({ ok: true, at: new Date().toISOString(), campaigns: h.campaigns.length, budget_events: b.count, usage_pct: lastUsage?.pct ?? null });
+      return json({ ok: true, at: new Date().toISOString(), campaigns: h.campaigns.length, budget_events: b.count, usage_pct: U.v?.pct ?? null });
     }
 
     // ── 캠페인/광고세트/광고 계층 현황 (하향식 4호출 조립 — 수집분 우선, 없으면 5분 캐시) ──
@@ -901,7 +921,9 @@ async function handle(req: Request): Promise<Response> {
       const sync = await syncInfo();
       const pre = await metaPre(cacheKey, sync.sync_at && preset === "today" ? 12 * 60 * 1000 : 5 * 60 * 1000);
       if (pre) return pre;
-      const body = await fetchHierarchy(c, preset, custom);
+      const body = await fetchHierarchy(c, preset, custom) as Record<string, unknown>;
+      // 일본 계정은 통화를 같이 — 화면이 ¥·원을 계정에서 읽어 표시 (국내는 호출을 늘리지 않음). ponytail: 원·엔은 소수 단위가 없어 예산 숫자 그대로. 달러 같은 통화면 예산이 센트 단위라 ÷100 필요
+      if (acctOf()) body.currency = String((await graphGet(c.account, { fields: "currency" }, c.token).catch(() => ({} as Record<string, unknown>))).currency ?? "");
       await cacheSet(cacheKey, body);
       return withMeta(body, sync);
     }

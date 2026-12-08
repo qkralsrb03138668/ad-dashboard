@@ -1692,7 +1692,7 @@ function renderAdmgrBest() {
 
 /* 미리보기 하단: 광고 문구(복사) + 모델 광고로 / 같은 상품 소재 등록 */
 async function admgrPreviewExtra(adId) {
-  const box = $('ap-extra'); if (!box || admgr.demo) return;
+  const box = $('ap-extra'); if (!box || admgr.demo || ACCT) return;   // 일본 = 보기 전용: 모델 광고·소재 등록 버튼 없음
   const ta = ((admgr.test.data || {}).ads || []).find(x => x.id === adId) || ((admgr.best.ads || []).find(x => x.id === adId));
   const prod = ta ? admgrProductOf({ adset_name: ta.adset_name || (new Map((admgr.best.rows || []).map(r => [r.adset_id, r.adset_name]))).get(ta.adset_id) || ta.name }) : '';
   box.innerHTML = `<div style="display:flex;gap:6px;margin-top:10px;">

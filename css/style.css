@@ -503,6 +503,12 @@ textarea.inp { resize: vertical; min-height: 64px; }
 #sec-admgr .ag-seg { display: inline-flex; padding: 3px; border-radius: 10px; background: #ececf4; }
 #sec-admgr .ag-seg button { border: none; background: transparent; padding: 6px 12px; border-radius: 8px; font-size: .78rem; font-weight: 700; color: #6b7280; cursor: pointer; font-family: inherit; min-height: 30px; }
 #sec-admgr .ag-seg button.on { background: #fff; color: #1e1b4b; box-shadow: 0 1px 2px rgba(17,24,39,.08); }
+/* 계정 전환 (2026-12-08): 국내 | 일본 · 일본 화면의 보기 전용 안내 줄 */
+#sec-admgr .ag-acct { flex: none; }
+#sec-admgr .ag-acct button { white-space: nowrap; }
+#sec-admgr .ag-acct button.on { cursor: default; }
+#sec-admgr .ag-acct-note { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 12px; padding: 10px 14px; border-radius: 10px; background: #eef2ff; border: 1px solid #c7d2fe; color: #3730a3; font-size: .78rem; line-height: 1.5; }
+#sec-admgr .ag-acct-note span { color: #4b5563; }
 #sec-admgr .ag-check { display: inline-flex; align-items: center; gap: 5px; font-size: .78rem; font-weight: 700; color: #4b5563; cursor: pointer; }
 #sec-admgr .ag-search { position: relative; display: inline-flex; align-items: center; }
 #sec-admgr .ag-search i { position: absolute; left: 11px; color: #9ca3af; font-size: .72rem; pointer-events: none; }
@@ -643,6 +649,7 @@ summary::-webkit-details-marker { display: none; }
   #sec-admgr .ag-hide-m { display: none !important; }
   #sec-admgr .ag-bar { flex-wrap: nowrap; gap: 6px; margin-bottom: 8px; }
   #sec-admgr .ag-mtitle { display: block; font-size: 19px; font-weight: 800; color: #1e1b4b; white-space: nowrap; }
+  #sec-admgr .ag-bar:has(.ag-acct) .ag-mtitle { display: none; }   /* 폰: 계정 전환 버튼이 제목 자리를 쓴다 (둘 다 두면 한 줄에 안 들어감 · 2026-12-08) */
   #sec-admgr .ag-bar .ag-pill { padding: 4px 9px; font-size: 12px; white-space: nowrap; }
   #sec-admgr .ag-bar .ag-btn { width: 44px; min-height: 44px; padding: 0; justify-content: center; flex: none; }
   #sec-admgr .ag-bar .btn-analyze.ag-btn { order: 3; }

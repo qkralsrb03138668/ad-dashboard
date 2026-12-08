@@ -124,7 +124,8 @@ function authApplyRole() {
 /* 세부 권한(2탄, 2026-09-11): SSO 세션의 perms.menus(= data-menu 값)·perms.actions(toggle/budget/upload/creative/delete).
    화면 숨김은 편의, 진짜 잠금은 서버(util canAct). SSO가 아니면 null = 기존 role 규칙 */
 function dnrbPerms() { const s = dnrbSession(); return s && s.perms ? s.perms : null; }
-function dnrbCan(action) { const p = dnrbPerms(); return !p || (p.actions || []).includes(action); }
+function dnrbCan(action) { if (ACCT) return false;   // 일본 계정 = 보기 전용 (예산·켜기/끄기·업로드·복사 버튼이 전부 이 함수를 지난다)
+  const p = dnrbPerms(); return !p || (p.actions || []).includes(action); }
 function dnrbApplyPerms() {
   const p = dnrbPerms(); if (!p) return;
   const menus = new Set(p.menus || []); menus.add('mycre'); menus.add('bydate'); menus.add('brief');   // 내 소재 성과·어제 광고 보고서는 워크스페이스 권한표와 무관하게 로그인한 누구나 (보고서는 2026-10-13 컨텐츠마케터용으로 개방)

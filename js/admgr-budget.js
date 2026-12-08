@@ -7,7 +7,7 @@
    ⚠ 실제 돈이 움직이는 기능. 서버(meta-budget)가 DASH_KEY·PIN·상한(30만원)·총예산 거부·전 기록을 강제하고,
    화면은 편의 장치일 뿐이다. PIN은 메모리에만 두고(새로고침하면 다시 인증) 절대 저장하지 않는다. */
 async function admgrWriteInit() {
-  if (admgr.demo || admgr.write.st) return;
+  if (admgr.demo || ACCT || admgr.write.st) return;   // 일본 = 보기 전용: 쓰기 상태를 안 받는다 → 예산 연필·게시·PIN이 안 뜸
   try {
     admgr.write.st = await metaBudgetCall({ action: 'status' });
     await admgrWritePending();
@@ -124,8 +124,8 @@ function admgrMoreMenu(ev) {
     ${w.st && dnrbCan('budget') ? (w.pin ? agItem('fa-lock-open', '잠그기', 'admgrPinClear()', '다음 예산 변경부터 PIN을 다시 물어요') : agItem('fa-lock', 'PIN 인증', 'admgrPinPrompt()', '한 번 인증하면 이 화면을 열어두는 동안 유효')) : ''}
     ${admgrMobile() ? '' : agItem('fa-table-columns', '열 표시·순서', `admgrColsAnchor={left:${Math.round(rect.left)},bottom:${Math.round(rect.bottom)}};admgrColsMenuRender()`)}
     ${admgrMobile() && !ADMGR_OWN.includes(admgr.view) ? `${agItem(admgr.activeOnly ? 'fa-square-check' : 'fa-square', '활성만 보기', 'admgrToggleActive()', admgr.activeOnly ? '켜져 있거나 오늘 지출이 있는 것만' : '꺼진 것도 전부 보기')}` : ''}
-    ${admgrMobile() && admgr.view === 'set' && admgrCfg() && !admgr.demo ? `<div class="ag-menu-sep">만든 사람</div>${admgrMakerMenuItems()}` : ''}
-    ${admgrMobile() ? `<div class="ag-menu-sep">다른 탭</div>${agItem('fa-flask', '테스트 소재', "admgrSetView('test')")}${agItem('fa-power-off', 'OFF 광고', "admgrSetView('offad')")}${agItem('fa-star', '베스트', "admgrSetView('best')")}${agItem('fa-ranking-star', '상품 보드', "admgrSetView('board')")}` : ''}
+    ${admgrMobile() && admgr.view === 'set' && admgrCfg() && !admgr.demo && !ACCT ? `<div class="ag-menu-sep">만든 사람</div>${admgrMakerMenuItems()}` : ''}
+    ${admgrMobile() && !ACCT ? `<div class="ag-menu-sep">다른 탭</div>${agItem('fa-flask', '테스트 소재', "admgrSetView('test')")}${agItem('fa-power-off', 'OFF 광고', "admgrSetView('offad')")}${agItem('fa-star', '베스트', "admgrSetView('best')")}${agItem('fa-ranking-star', '상품 보드', "admgrSetView('board')")}` : ''}
     ${admgrCfg() && !admgr.demo && w.st && w.st.allowed && dnrbCan('budget') && admgrRestoreOn() ? agItem('fa-rotate-left', '예산 되돌리기 예약', 'admgrRestoreModal()', `${ADMGR_RESTORE.label} 예산으로 · 오늘 ${ADMGR_RESTORE.at.slice(11)} 자동 반영 (PIN)`) : ''}
     ${npend ? agItem('fa-list', `예약 목록 (${npend})`, 'admgrMidList()', '걸어 둔 시각 예약') : ''}
     ${admgrCfg() && !admgr.demo && dnrbCan('upload') && admgrCopySets().length ? agItem('fa-arrow-up-from-bracket', `끌올 사본 정리 (${admgrCopySets().length})`, 'admgrRepostModal()', '" - 사본" 붙은 세트·광고 이름을 소재 업로드 규칙으로') : ''}

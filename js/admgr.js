@@ -65,6 +65,11 @@ async function sbCall(fn, params, payload, _retried) {
   if (!cfg) throw new Error('config.js에 Supabase 연동 정보를 먼저 채워주세요 (SETUP 문서 참고)');
   // 로그인 확인(authInit)이 진행 중이면 끝날 때까지 기다린다(최대 8초) — 어떤 화면이 먼저 요청을 보내든 로그인 전 401이 안 생기게 (2026-10-27 구조적 방지)
   if (fn !== 'auth-admin' && typeof AUTH === 'object' && AUTH.initializing) { for (let i = 0; i < 80 && AUTH.initializing; i++) await new Promise(r => setTimeout(r, 100)); }
+  /* 일본 계정 = 보기 전용 (2026-12-08): Meta 읽기 몇 가지만 acct를 붙여 보내고, 그 밖의 Meta 함수(예산·업로드)와 모든 쓰기 요청은 여기서 막는다 — 버튼을 숨기는 것과 별개의 마지막 문 */
+  if (ACCT) {
+    if (fn === 'meta-ads' && payload === undefined && ACCT_READ.includes((params || {}).action)) params = { ...params, acct: ACCT };
+    else if (fn.startsWith('meta-') || (payload !== undefined && fn !== 'auth-admin')) throw new Error('일본 계정은 아직 보기 전용이에요 — 이 기능은 국내 계정에서 써 주세요');
+  }
   const url = cfg.SUPABASE_URL + '/functions/v1/' + fn + '?' + new URLSearchParams(params);
   const headers = metaHeaders(cfg);
   const ds = typeof dnrbSession === 'function' ? dnrbSession() : null;
@@ -79,7 +84,11 @@ async function sbCall(fn, params, payload, _retried) {
   const text = await res.text();
   let body = null;
   try { body = text ? JSON.parse(text) : {}; } catch { /* JSON 아님 — 아래에서 처리 */ }
-  if (body && !body.error && res.ok) return body;
+  if (body && !body.error && res.ok) {
+    // 일본 요청인데 응답에 일본 표시가 없다 = 서버가 아직 계정 전환을 모른다(배포 전) → 국내 숫자를 일본이라고 보여주지 않는다
+    if (ACCT && fn === 'meta-ads' && body.acct !== ACCT) throw new Error('일본 계정이 아직 연결 전이에요 — 서버 함수(meta-ads)를 배포하면 열려요');
+    return body;
+  }
   /* 워크스페이스(SSO) 세션과 401 (2026-09-21):
      · 우리 서버가 401을 줘도 바로 세션을 지우지 않는다 — 워크스페이스에 직접 다시 물어 진짜 거절(401 만료·403 권한 해제)일 때만 지운다. 인증 서버가 잠깐 느려도 로그아웃되지 않게.
      · 7일 토큰이 화면을 켜둔 채 만료되면 ds가 null이라 토큰 없이 나가 401 → "새로고침 후 로그인"이라고 하면 워크스페이스 계정은 자체 로그인 화면에서 막힌다. 다시 들어오는 길을 알려준다.
@@ -116,6 +125,7 @@ async function sbCall(fn, params, payload, _retried) {
   const err = new Error(msg); err.status = res.status; throw err;   // status: 호출한 쪽이 입력 오류(4xx)와 일시 오류를 가르게 (광고 업로드 자동 재시도, 2026-11-04)
 }
 const SB_HTTP_MSG = { 401: '로그인이 필요해요 (세션 만료 — 새로고침 후 다시 로그인)', 403: '권한이 없어요 (관리자만)', 413: '보내는 데이터가 너무 커요 (서버 한도 초과)', 429: '요청이 너무 잦아요 — 잠시 후 다시 시도' };
+const ACCT_READ = ['hierarchy', 'usage', 'creatives', 'preview', 'adstats', 'adcopy', 'targeting', 'hourlystats'];   // 일본 계정에서 부르는 Meta 읽기 (서버 JP_ACTIONS 안)
 function metaGet(params) { return sbCall('meta-ads', params); }
 function metaPost(params, payload) { return sbCall('meta-ads', params, payload); }
 /* meta-budget 함수 (예산 쓰기) — 읽기 함수와 분리된 별도 엔드포인트 */
@@ -127,24 +137,30 @@ function metaBudgetCall(params, payload) {
 
 async function admgrFetch() {
   if (!admgrCfg()) { toast('config.js에 Supabase 연동 정보를 먼저 채워주세요 (SETUP 문서 참고)'); return; }
-  admgr.loading = true; admgr.demo = false; renderAdmgr();
+  admgr.loading = true; admgr.demo = false; admgr.acctErr = ''; renderAdmgr();
   try {
     const cr = admgr.preset === 'custom' && admgr.customRange ? admgr.customRange : null;
     admgr.data = await metaGet({ action: 'hierarchy', preset: admgr.preset, ...(cr ? { since: cr.since, until: cr.until } : {}) });
+    if (ACCT) ACCT_CUR = admgr.data.currency || 'KRW';
     lsSet('adc_admgr_last', { preset: admgr.preset, range: admgr.customRange, data: admgr.data });   // 새로고침해도 마지막 데이터 유지 (2026-09-05 사용자 요청)
     admgr.budget = { byObj: null, loading: false, error: false, seven: null, sevenLoading: false };
-    if (admgrJudgeView()) admgrBudgetFetch();   // '최근 변경' 열은 오늘·직접 지정 기간에서 (예산 변경 이력은 오늘 것)
+    if (admgrJudgeView() && !ACCT) admgrBudgetFetch();   // '최근 변경' 열은 오늘·직접 지정 기간에서 (예산 변경 이력은 오늘 것)
     admgrWriteInit();                                     // 예산 쓰기 가능 여부(토큰·PIN 설정) 확인
     metaGet({ action: 'usage' }).then(u => { admgr.usage = u; renderAdmgr(true); }).catch(() => {});
     if (typeof admgrPromoEnsure === 'function' && typeof admgrAlert === 'object') { admgrAlert.h7At = 0; admgrPromoEnsure(); }   // 새로고침마다 승격 후보(7일)도 새로 (2026-10-26 사용자 요청)
     admgrMarkerSync();   // 소재가 들어간 캠페인 표시 정리 (우리 서버 → Meta 이름만, 10분에 한 번)   // Meta 사용량·쿨다운 표시 (우리 서버만 조회)
   } catch (e) {
+    if (ACCT) admgr.acctErr = e.message;   // 일본: 연결 전·권한 없음 안내를 화면에 남긴다
     toast('Meta 불러오기 실패: ' + e.message);   // 실패해도 보고 있던 데이터는 유지
   }
   admgr.loading = false; renderAdmgr();
 }
 /* 메뉴 진입: 마지막으로 받아둔 데이터만 보여준다. Meta 조회는 사용자가 'Meta 불러오기'를 누를 때만 (2026-09-05 사용자 지정 — 자동 갱신 안 함) */
 /* 단독 화면(소재 메뉴의 테스트 소재·베스트소재): 같은 섹션·같은 코드, 탭 스트립만 숨기고 제목을 바꾼다. 광고관리자로 돌아오면 이전 탭 복원 */
+/* 일본 계정 안내 줄 — 알림판 자리 (알림판은 국내 규칙·국내 DB 기록이라 일본에선 안 띄운다) */
+function admgrAcctNote() {
+  return `<div class="ag-acct-note"><b><i class="fa-solid fa-eye"></i> 일본 광고 계정 · 보기 전용</b><span>${admgr.acctErr ? esc(admgr.acctErr) : '예산 변경 · 켜기/끄기 · 게시 · 알림판은 국내 계정에서만 돼요. 임시 저장과 열 설정은 계정마다 따로 저장돼요.'}</span></div>`;
+}
 function admgrSolo(view) {
   if (!admgr.solo) admgr.prevView = admgr.view;
   admgr.solo = view;
@@ -153,12 +169,13 @@ function admgrSolo(view) {
   admgrSetView(view);
 }
 function admgrOpen() {
-  admgr.role = 'ops'; admgr.judgeFilter = 'all';   // 메뉴로 들어오면 늘 운영 역할부터 (2026-10-01 '항상 운영중으로 열리게')
+  admgr.role = ACCT ? 'all' : 'ops'; admgr.judgeFilter = 'all';   // 일본은 역할 구분(이름 규칙)이 아직 없어 전체부터 · 메뉴로 들어오면 늘 운영 역할부터 (2026-10-01 '항상 운영중으로 열리게')
   if (admgr.solo) { admgr.view = admgr.prevView || 'camp'; admgr.solo = null; $('admgr-note').style.display = ''; $('admgr-title').innerHTML = '<i class="fa-brands fa-meta" style="color:#4f46e5;font-size:.9em;"></i> 광고관리자 (Meta)'; }
   if (!admgr.data && !admgr.demo && admgrCfg()) {
     const c = lsGet('adc_admgr_last', null);
-    if (c && c.data) { admgr.data = c.data; admgr.preset = c.preset || admgr.preset; if (c.range) admgr.customRange = c.range; admgrWriteInit(); }   // 예산 편집 버튼용 상태만 (우리 서버, Meta 호출 아님)
+    if (c && c.data) { admgr.data = c.data; admgr.preset = c.preset || admgr.preset; if (c.range) admgr.customRange = c.range; if (ACCT) ACCT_CUR = c.data.currency || 'KRW'; admgrWriteInit(); }   // 예산 편집 버튼용 상태만 (우리 서버, Meta 호출 아님)
   }
+  if (ACCT && !admgr.acctTried) { admgr.acctTried = true; admgrFetch(); return; }   // 일본으로 넘어오면 한 번 바로 받는다 (서버 5분 캐시)
   renderAdmgr();
 }
 function admgrSetPreset(p) {
@@ -387,7 +404,7 @@ function admgrHistCell(w, days) {
   if (!w) return '<span style="color:#9ca3af;">…</span>';
   const sp = w.spend || 0, p = w.purchases || 0, roas = sp ? (w.value || 0) / sp : null;
   const rc = roas == null ? '#9ca3af' : roas >= ADMGR_ROAS.keep ? '#15803d' : roas < ADMGR_ROAS.off ? '#dc2626' : '#1c1e21';
-  return `<div class="ag-hist" title="어제까지 ${days}일 · 기본값(클릭 7일 + 조회 1일)"><b>${comma(p)}건</b><small>구매당 ${p ? comma(Math.round(sp / p)) + '원' : '—'}</small><small>지출 ${sp ? admgrW(Math.round(sp)) + '원' : '0원'}</small><small style="color:${rc};font-weight:700;">ROAS ${roas == null ? '—' : Math.round(roas * 100).toLocaleString() + '%'}</small></div>`;
+  return `<div class="ag-hist" title="어제까지 ${days}일 · 기본값(클릭 7일 + 조회 1일)"><b>${comma(p)}건</b><small>구매당 ${p ? comma(Math.round(sp / p)) + curUnit() : '—'}</small><small>지출 ${sp ? admgrW(Math.round(sp)) + curUnit() : '0' + curUnit()}</small><small style="color:${rc};font-weight:700;">ROAS ${roas == null ? '—' : Math.round(roas * 100).toLocaleString() + '%'}</small></div>`;
 }
 const admgrHistTd = (r, k) => admgrHistCell(admgrHistOf(r, k), k === 'h7' ? 7 : 3);
 const admgrViewBadge = r => admgrViewDep(r) ? ` <span class="status-badge badge-yellow" style="font-size:.6rem;padding:1px 5px;" title="클릭 후 7일 구매 ${comma(admgrP7(r))}건 · 조회 후 1일 구매 ${comma(r.purchases_1dv || 0)}건 — 광고를 누르지 않고 산 사람이 누른 사람보다 많아요. 판단은 ROAS(클릭7일)·구매(클릭7일) 열로">조회 의존</span>` : '';
@@ -407,7 +424,7 @@ const admgrTile = (label, val) => `<div class="kpi-tile"><div class="kt-label">$
 function renderAdmgr(keepScroll) {
   const body = $('admgr-body');
   const cfg = admgrCfg();
-  if (!admgr.mk.tried) { admgr.mk.tried = true; admgrMakerLoad(); }   // 세트별 수동 지정분 — 첫 렌더에 한 번만
+  if (!admgr.mk.tried && !ACCT) { admgr.mk.tried = true; admgrMakerLoad(); }   // 세트별 수동 지정분 — 첫 렌더에 한 번만
   /* 재렌더 시 표 스크롤 유지 (가이드 §7-10) + 검색창 포커스 유지 */
   const wrap = body.querySelector('.table-wrap');
   const sc = keepScroll && wrap ? { t: wrap.scrollTop, l: wrap.scrollLeft } : null;
@@ -438,6 +455,7 @@ function renderAdmgr(keepScroll) {
   document.body.classList.toggle('admgr-pending', admgrMobile() && !admgr.mSelect && nd > 0);
   const toolbar = `<div class="ag-bar">
       <b class="ag-mtitle">${admgr.solo === 'test' ? '테스트 소재' : admgr.solo === 'best' ? '베스트소재' : '광고관리자'}</b>
+      ${cfg && !admgr.demo && !admgr.solo ? `<span class="ag-seg ag-acct" title="광고 계정 전환 — 누르면 화면이 새로 열려요. 일본은 보기 전용, 임시 저장·열 설정은 계정마다 따로"><button class="${ACCT ? '' : 'on'}" onclick="${ACCT ? "acctSwitch('')" : ''}">국내</button><button class="${ACCT ? 'on' : ''}" onclick="${ACCT ? '' : "acctSwitch('jp')"}">일본</button></span>` : ''}
       ${status}
       <span style="flex:1;"></span>
       ${nd ? `<button class="btn-analyze ag-btn ag-btn-publish" style="background:#0a7c3f;" onclick="admgrPublishDrafts()" title="임시 저장해둔 예산·켜기/끄기를 한 번에 Meta에 게시"><i class="fa-solid fa-paper-plane"></i> 게시 ${nd}</button>` : ''}
@@ -448,14 +466,14 @@ function renderAdmgr(keepScroll) {
     </div>`;
   const filters = `<div class="ag-filters ${admgr.mSearch || admgr.q ? 'm-open' : ''}">
       ${own ? '' : `<span class="ag-seg">${Object.entries(ADMGR_PRESETS).map(([k, t]) => `<button class="${admgr.preset === k ? 'on' : ''}" onclick="admgrSetPreset('${k}')">${t.replace('최근 ', '')}</button>`).join('')}<button class="${admgr.preset === 'custom' ? 'on' : ''}" onclick="admgrRangeModal()" title="기간 직접 지정"><i class="fa-regular fa-calendar"></i>${admgr.preset === 'custom' && admgr.customRange ? ` ${esc(admgr.customRange.since.slice(5))}~${esc(admgr.customRange.until.slice(5))}` : ' 직접'}</button></span>
-      <label class="ag-check" title="켜져 있는 것만 표시"><input type="checkbox" ${admgr.activeOnly ? 'checked' : ''} onchange="admgrToggleActive()" /> 활성만</label>${admgr.view === 'set' ? admgrMakerBtn('ag-hide-m') : ''}`}
+      <label class="ag-check" title="켜져 있는 것만 표시"><input type="checkbox" ${admgr.activeOnly ? 'checked' : ''} onchange="admgrToggleActive()" /> 활성만</label>${admgr.view === 'set' && !ACCT ? admgrMakerBtn('ag-hide-m') : ''}`}
       <span class="ag-search"><i class="fa-solid fa-magnifying-glass"></i><input class="inp" id="admgr-q" placeholder="${own ? '세트명·소재명 검색' : '이름 검색'}" value="${esc(admgr.q)}" oninput="admgrSearch(this.value)" /></span>
       <span style="flex:1;"></span>
       ${!own ? `<button class="btn-ghost ag-btn ag-hide-m" onclick="admgrColsMenu(event)" title="표시할 열 선택 · 드래그로 순서 변경 (기본은 핵심 열만, 나머지는 행 끝 ∨로 펼치기)"><i class="fa-solid fa-table-columns"></i> 열</button>` : ''}
     </div>`;
   const controls = toolbar + filters;
-  const banner = typeof admgrAlertPanel === 'function' ? admgrAlertPanel() : '';   // 알림판 (admgr-alerts.js) — 켜진 일예산 합계·상한·검사 항목
-  if (admgr.data && !admgr.demo && typeof admgrAlertCfgEnsure === 'function') setTimeout(() => admgrAlertCfgEnsure(), 0);
+  const banner = ACCT ? admgrAcctNote() : typeof admgrAlertPanel === 'function' ? admgrAlertPanel() : '';   // 알림판 (admgr-alerts.js) — 켜진 일예산 합계·상한·검사 항목
+  if (admgr.data && !admgr.demo && !ACCT && typeof admgrAlertCfgEnsure === 'function') setTimeout(() => admgrAlertCfgEnsure(), 0);
 
   /* 탭 (건수 포함 — 조회 전이면 숫자 생략) */
   const R = admgrRows();
@@ -473,6 +491,7 @@ function renderAdmgr(keepScroll) {
     ['best', '베스트', admgr.best.loaded ? (admgr.best.rows || []).length : null],
     ['board', '상품 보드', null],
   ];
+  if (ACCT) tabDefs.length = 3;   // 일본 1단계: 캠페인·광고세트·광고만 (테스트·OFF·베스트·상품 보드는 국내 DB 기록을 쓰는 탭)
   /* 밑줄형 탭 스트립 (캠페인 / 광고세트 / 광고 | 테스트 소재 / OFF / 베스트) — 선택 표시줄은 하단 동작 바로 이동 (2026-09-14) */
   const perLabel = admgr.preset === 'custom' && admgr.customRange ? `${admgr.customRange.since.slice(5)}~${admgr.customRange.until.slice(5)}` : (ADMGR_PRESETS[admgr.preset] || '오늘');
   const periodBtn = own ? '' : `<button class="ag-period" onclick="admgrPeriodMenu(event)" aria-label="기간"><span>${esc(perLabel)}</span><i class="fa-solid fa-chevron-down"></i></button>`;
@@ -504,7 +523,7 @@ function renderAdmgr(keepScroll) {
 function renderAdmgrHier(R, setsInSel, adsInSel, cfg) {
   if (!admgr.data) {
     return `<div class="empty-state"><div class="es-icon"><i class="fa-brands fa-meta"></i></div>
-      <p>${admgr.loading ? '불러오는 중…' : cfg
+      <p>${admgr.loading ? '불러오는 중…' : ACCT && admgr.acctErr ? esc(admgr.acctErr) : cfg
         ? '<b>새로고침</b>을 누르면 캠페인 → 광고세트 → 광고 현황이 나옵니다.'
         : '연동 전이라면 <b>데모 데이터로 보기</b>로 화면을 먼저 구경해 보세요.'}</p></div>`;
   }
@@ -532,8 +551,8 @@ function renderAdmgrHier(R, setsInSel, adsInSel, cfg) {
 
   /* '최근 변경' 열(오늘·캠페인/세트 탭) · '판정' 열 표시 여부 (원본 규칙) — '23:45 세팅' 열은 2026-10-29에 뺌 */
   const bb = admgr.budget;
-  const showChg = admgrJudgeView() && (isCamp || isSet) && !admgr.demo;
-  const showJudge = isSet && admgrJudgeView() && !admgr.demo;   // '판정' 열 — 광고세트 탭 + 오늘
+  const showChg = admgrJudgeView() && (isCamp || isSet) && !admgr.demo && !ACCT;   // 일본 1단계: 오늘 예산 변경·오늘 할 일(판정)은 아직 없음 — 규칙 숫자를 일본 기준으로 정한 뒤
+  const showJudge = isSet && admgrJudgeView() && !admgr.demo && !ACCT;   // '판정' 열 — 광고세트 탭 + 오늘
   /* 오늘 할 일 줄 (2026-10-26 사용자 승인: 역할·오늘 예산·판정 세 줄 → 역할 + 할 일 두 줄). 역할마다 칩이 다르다.
      운영: 마감 100%↑·구매 0 / 증액 검토 3+ / 빠른 증액 / 오늘 예산 바뀜 (곧 도달·감액 후 반등은 2026-10-29에 뺌 — 하루 숫자로 깎지 않음) · 테스트: 승격 후보 / 마감 100%↑·구매 0 · CBO: 광고 탭으로 넘겨 지출 0 · 전체·캠페인 탭: 오늘 예산 바뀜
      없앤 칩: 운영중(=역할 운영) · 테스트중(=역할 테스트) · 감액 ÷10 구매 0(옛 기준 — 마감 100%↑로 대체) · 마감 50%↑(예상 마감 열의 노랑으로) · 오늘 예산 줄 4개와 미변경(→ 오늘 예산 바뀜 하나) · CBO 독식 칩·광고 지출 % (10/28) */
@@ -585,7 +604,7 @@ function renderAdmgrHier(R, setsInSel, adsInSel, cfg) {
   const sortBtn = (key, label, val, color) => { const so = admgr.sort.length === 1 && admgr.sort[0].key === key ? admgr.sort[0].dir : 0;
     return `<button class="ag-sumk ${so ? 'on' : ''}" onclick="admgrSortM('${key}')" aria-label="${label} 순 정렬">${label}<em>${so === -1 ? '▼' : so === 1 ? '▲' : '<i class="fa-solid fa-sort"></i>'}</em> <b${color ? ` style="color:${color};"` : ''}>${val}</b></button>`; };
   const sumLine = !admgrMobile() ? '' : `<div class="ag-sum">
-    ${sortBtn('spend', '지출', tot.spend >= 1e6 ? (tot.spend / 1e4).toFixed(1) + '만원' : won(tot.spend))}${sortBtn('purch', '구매', comma(tot.purchases))}${sortBtn('roas', 'ROAS', tot.spend ? sumRoas.toFixed(2) : '—', !tot.spend ? '#9ca3af' : sumRoas < 1 ? '#dc2626' : sumRoas >= 3 ? '#15803d' : '')}
+    ${sortBtn('spend', '지출', tot.spend >= 1e6 ? (tot.spend / 1e4).toFixed(1) + '만' + curUnit() : won(tot.spend))}${sortBtn('purch', '구매', comma(tot.purchases))}${sortBtn('roas', 'ROAS', tot.spend ? sumRoas.toFixed(2) : '—', !tot.spend ? '#9ca3af' : sumRoas < 1 ? '#dc2626' : sumRoas >= 3 ? '#15803d' : '')}
     <button class="ag-sumx" onclick="admgr.sumOpen=!admgr.sumOpen;renderAdmgr(true)" aria-expanded="${admgr.sumOpen ? 'true' : 'false'}" aria-label="요약 펼치기"><i class="fa-solid fa-chevron-${admgr.sumOpen ? 'up' : 'down'}"></i></button></div>`;   // 폰 상단 압축 (2026-09-18) — 6칸은 펼쳤을 때만
   const tiles = !admgrMobile() ? '' : sumLine + (!admgr.sumOpen ? '' : `<div class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:14px;">
     ${admgrTile('지출 (표시분)', won(tot.spend))}${admgrTile('구매', comma(tot.purchases))}
@@ -680,13 +699,13 @@ function renderAdmgrHier(R, setsInSel, adsInSel, cfg) {
       const prod = isCamp ? base : admgrProductOf({ adset_name: base });
       const tail = !isCamp && base.startsWith(prod) ? base.slice(prod.length).replace(/^[\s_\-·]+/, '') : '';
       const parent = isCamp ? '' : isSet ? (r._campName || '') : (r._setName || '');
-      const mg = isSet ? admgrMarginOf(r) : null;   // 마진 줄(직접 입력 연필) — 판정 배지는 2026-11-02에 뺌
+      const mg = isSet && !ACCT ? admgrMarginOf(r) : null;   // 마진 줄(직접 입력 연필) — 판정 배지는 2026-11-02에 뺌
       const open = !!(admgr.mOpen && admgr.mOpen.has(r.id));
       const d = admgrDraft[r.id], dirty = d && d !== r.budget;
       const pend = admgr.write.pendingByObj && admgr.write.pendingByObj.get(r.id);
       const budget = r.budget > 0
-        ? (dirty ? `<s>₩${comma(r.budget)}</s><b class="mc-bnum draft">₩${comma(d)}</b><span class="mc-dpill">임시 저장</span>` : `<b class="mc-bnum">₩${comma(r.budget)}</b><small>/일</small>`)
-        : r.budget_life ? `<b class="mc-bnum">총 ₩${comma(r.budget_life)}</b>` : `<small>${isSet ? '캠페인 예산' : isCamp ? '세트별 예산' : ''}</small>`;
+        ? (dirty ? `<s>₩${comma(r.budget)}</s><b class="mc-bnum draft">₩${comma(d)}</b><span class="mc-dpill">임시 저장</span>` : `<b class="mc-bnum">${curSym()}${comma(r.budget)}</b><small>/일</small>`)
+        : r.budget_life ? `<b class="mc-bnum">총 ${curSym()}${comma(r.budget_life)}</b>` : `<small>${isSet ? '캠페인 예산' : isCamp ? '세트별 예산' : ''}</small>`;
       const pen = `<button class="mc-ibtn" onclick="event.stopPropagation();admgrMarginEdit('${r.id}')" aria-label="마진 직접 입력"><i class="fa-solid fa-pen"></i></button>`;
       const more = `
         ${mg ? `<div class="row"><span>마진</span><span>${mg.m > 0 ? won(mg.m) : esc(mg.src ? mg.src.slice(0, 18) : '정보 없음')}${pen}</span></div>` : ''}
@@ -724,12 +743,12 @@ function renderAdmgrHier(R, setsInSel, adsInSel, cfg) {
   const nc = admgr.selCamps.size, ns = admgr.selSets.size, na = admgr.view === 'ad' ? admgr.selAds.size : 0;
   const actbar = (nc || ns || na) ? `<div class="ag-actbar">
       <b>${nc ? `캠페인 ${nc}` : ''}${nc && ns ? ' · ' : ''}${ns ? `세트 ${ns}` : ''}${na ? `광고 ${na}` : ''} 선택</b><span class="sep"></span>
-      ${na && cfg && !admgr.demo ? `<button onclick="admgrCopyModal()" title="고른 광고의 소재를 다른 캠페인·광고세트에 복사 (꺼진 상태로 만들어요)"><i class="fa-regular fa-copy"></i> 광고 복사</button>` : ''}
+      ${na && cfg && !admgr.demo && !ACCT ? `<button onclick="admgrCopyModal()" title="고른 광고의 소재를 다른 캠페인·광고세트에 복사 (꺼진 상태로 만들어요)"><i class="fa-regular fa-copy"></i> 광고 복사</button>` : ''}
       ${isCamp && nc ? `<button onclick="admgrSetView('set')">선택한 캠페인의 세트 보기 →</button>` : ''}
       ${isSet && ns ? `<button onclick="admgrSetView('ad')">선택한 세트의 광고 보기 →</button>` : ''}
-      ${isSet && ns && cfg && !admgr.demo && admgrRows().sets.some(r => admgr.selSets.has(r.id) && admgrIsTest(r)) ? `<button onclick="admgrTestEndModal()" title="체크한 테스트중 세트의 이름 맨 뒤 _test를 세트·광고에서 지워 Meta에 저장 — 그다음부터 일반 판정에 들어가요"><i class="fa-solid fa-flag-checkered"></i> 테스트 종료</button>` : ''}
-      ${isSet && ns && cfg && !admgr.demo ? `<button onclick="admgrMakerAssign(event)" title="대시보드 밖에서 올려 기록이 없는 세트에 만든 사람을 붙여요 — 화면에는 표시되지 않고 '만든 사람 ▾'로 거를 때만 쓰여요"><i class="fa-solid fa-user-pen"></i> 만든 사람 지정</button>` : ''}
-      ${isSet && ns && cfg && !admgr.demo ? `<button onclick="admgrBestAdd()" title="체크한 광고세트의 소재를 베스트소재에 담기"><i class="fa-solid fa-star"></i> 베스트 담기</button>` : ''}
+      ${isSet && ns && cfg && !admgr.demo && !ACCT && admgrRows().sets.some(r => admgr.selSets.has(r.id) && admgrIsTest(r)) ? `<button onclick="admgrTestEndModal()" title="체크한 테스트중 세트의 이름 맨 뒤 _test를 세트·광고에서 지워 Meta에 저장 — 그다음부터 일반 판정에 들어가요"><i class="fa-solid fa-flag-checkered"></i> 테스트 종료</button>` : ''}
+      ${isSet && ns && cfg && !admgr.demo && !ACCT ? `<button onclick="admgrMakerAssign(event)" title="대시보드 밖에서 올려 기록이 없는 세트에 만든 사람을 붙여요 — 화면에는 표시되지 않고 '만든 사람 ▾'로 거를 때만 쓰여요"><i class="fa-solid fa-user-pen"></i> 만든 사람 지정</button>` : ''}
+      ${isSet && ns && cfg && !admgr.demo && !ACCT ? `<button onclick="admgrBestAdd()" title="체크한 광고세트의 소재를 베스트소재에 담기"><i class="fa-solid fa-star"></i> 베스트 담기</button>` : ''}
       <span style="flex:1;"></span><button class="ghost" onclick="admgrClearSel()">선택 해제 ✕</button></div>` : '';
   /* 폰 (2026-09-18): 검은 동작바 대신 — 선택 모드면 상단 선택바 + 하단 동작판, 아니면 상위 선택이 필터로 남았을 때 알림줄 */
   if (admgrMobile()) {
@@ -1230,7 +1249,8 @@ function admgrCopyResult(d, campName, setName, marked, srcSets) {   // srcSets: 
     <div style="display:flex;justify-content:flex-end;margin-top:12px;"><button class="btn-analyze" onclick="closeModal('admgr-budget-modal')">확인</button></div>`;
   $('admgr-budget-modal').classList.add('show');
 }
-async function admgrMarkerSync() {   // 표시 정리 — 복사본이 꺼졌거나 사라졌으면 세트 이름의 표시를 뗀다. 새로고침할 때마다(연타는 30초 막음 — 2026-09-16 사용자 지정)
+async function admgrMarkerSync() {
+  if (ACCT) return;   // 일본 = 보기 전용 (세트 이름을 고치는 동작)   // 표시 정리 — 복사본이 꺼졌거나 사라졌으면 세트 이름의 표시를 뗀다. 새로고침할 때마다(연타는 30초 막음 — 2026-09-16 사용자 지정)
   if (admgr.demo || !admgrCfg()) return;
   if (Date.now() - Number(lsGet('adc_admgr_marksync', 0)) < 30 * 1000) return;
   lsSet('adc_admgr_marksync', Date.now());
@@ -1313,11 +1333,12 @@ function admgrSelPanelHtml() {
   const w = admgr.write, R = admgr.data ? admgrRows() : { sets: [] };
   const items = [];
   if (admgr.view === 'camp') items.push(['fa-layer-group', '세트 보기', "admgrSetView('set')"]);
-  if (admgr.view === 'set') {
+  if (admgr.view === 'set' && ACCT) items.push(['fa-eye', '광고 보기', "admgrSetView('ad')"]);   // 일본 = 보기 전용: 이동만
+  else if (admgr.view === 'set') {
     if ([...admgr.selSets].some(id => { const r = R.sets.find(x => x.id === id); return r && admgrIsTest(r); })) items.push(['fa-flag-checkered', '테스트 종료', 'admgrTestEndModal()']);
     items.push(['fa-ellipsis', '더보기', 'admgrSelMoreMenu(event)']);
   }
-  if (admgr.view === 'ad') items.push(['fa-copy', '광고 복사', 'admgrCopyModal()']);
+  if (admgr.view === 'ad' && !ACCT) items.push(['fa-copy', '광고 복사', 'admgrCopyModal()']);
   return `<div class="ag-selpanel">${items.map(([ic, label, fn]) => `<button onclick="${fn}"><i class="fa-solid ${ic}"></i><span>${label}</span></button>`).join('')}</div>`;
 }
 function admgrSelMoreMenu(ev) {
@@ -1591,7 +1612,7 @@ function admgrFastApply() {
 admgr.mk = { filter: 'all', sets: {}, ads: {}, ver: null, tried: false, loading: false, idx: null, idxSrc: null };   // ads = 광고 단위 지정 (내 소재 성과의 '만든 사람 바꾸기'가 적는다 — 2026-09-22)
 async function admgrMakerLoad() {
   const m = admgr.mk;
-  if (m.loading || admgr.demo || !admgrCfg()) return;
+  if (m.loading || admgr.demo || ACCT || !admgrCfg()) return;
   m.loading = true;
   try { const r = await sbCall('client-log', { action: 'state_get', key: 'makers' }); m.sets = ((r && r.data) || {}).sets || {}; m.ads = ((r && r.data) || {}).ads || {}; m.ver = (r && r.ver) || null; }
   catch (e) { console.warn('만든 사람 지정분 불러오기 실패', e.message); }
