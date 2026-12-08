@@ -118,8 +118,9 @@ function authApplyRole() {
   if (AUTH.me && chip) $('auth-chip-m').innerHTML = chip.innerHTML = `<i class="fa-solid fa-user" style="color:#4f46e5;"></i> ${esc(AUTH.me.name || AUTH.me.email)} <span style="color:#9ca3af;">(${admin ? '관리자' : '마케터'})</span>`
     + (AUTH.session ? ` · <a href="#" onclick="authChangePw();return false;">비밀번호 변경</a>` : '')
     + (AUTH.session || AUTH.me.dnrb ? ` · <a href="#" onclick="authLogout();return false;">로그아웃</a>` : '');
-  if (!admin && ['admgr', 'upload', 'perf', 'data'].includes(curMenu)) showMenu('ptest');
+  if (!admin && ['admgr', 'upload', 'perf', 'data'].includes(curMenu) && !ACCT) showMenu('ptest');
   dnrbApplyPerms();
+  acctUi(true);   // 몰 전환 버튼 — 광고관리자 메뉴가 보이는 계정에만
 }
 /* 세부 권한(2탄, 2026-09-11): SSO 세션의 perms.menus(= data-menu 값)·perms.actions(toggle/budget/upload/creative/delete).
    화면 숨김은 편의, 진짜 잠금은 서버(util canAct). SSO가 아니면 null = 기존 role 규칙 */

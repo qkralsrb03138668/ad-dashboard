@@ -455,7 +455,6 @@ function renderAdmgr(keepScroll) {
   document.body.classList.toggle('admgr-pending', admgrMobile() && !admgr.mSelect && nd > 0);
   const toolbar = `<div class="ag-bar">
       <b class="ag-mtitle">${admgr.solo === 'test' ? '테스트 소재' : admgr.solo === 'best' ? '베스트소재' : '광고관리자'}</b>
-      ${cfg && !admgr.demo && !admgr.solo ? `<span class="ag-seg ag-acct" title="광고 계정 전환 — 누르면 화면이 새로 열려요. 일본은 보기 전용, 임시 저장·열 설정은 계정마다 따로"><button class="${ACCT ? '' : 'on'}" onclick="${ACCT ? "acctSwitch('')" : ''}">국내</button><button class="${ACCT ? 'on' : ''}" onclick="${ACCT ? '' : "acctSwitch('jp')"}">일본</button></span>` : ''}
       ${status}
       <span style="flex:1;"></span>
       ${nd ? `<button class="btn-analyze ag-btn ag-btn-publish" style="background:#0a7c3f;" onclick="admgrPublishDrafts()" title="임시 저장해둔 예산·켜기/끄기를 한 번에 Meta에 게시"><i class="fa-solid fa-paper-plane"></i> 게시 ${nd}</button>` : ''}

@@ -82,13 +82,29 @@ const _scriptLoads = {};
 function loadScript(src) {
   return _scriptLoads[src] || (_scriptLoads[src] = new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.crossOrigin = 'anonymous'; s.onload = ok; s.onerror = () => { delete _scriptLoads[src]; no(new Error('스크립트 로드 실패: ' + src)); }; document.head.appendChild(s); }));
 }
-/* 계정 전환 (2026-12-08 · 1단계 = 일본은 보기 전용): ACCT '' = 국내 · 'jp' = 일본 광고 계정.
-   전환은 화면을 새로 열어서 한다 — 국내 상태(임시 저장·알림판·선택)가 일본 화면에 한 조각도 남지 않게. 표시(adc_acct)는 한 번 읽고 지우므로 그냥 새로고침하면 늘 국내.
-   광고관리자 저장 키(adc_admgr_*)는 계정별로 따로(jp:adc_admgr_*) · 일본에서 다른 메뉴를 누르면 국내로 돌아가 그 메뉴를 연다(showMenu) · 서버 호출 잠금은 sbCall */
+/* 몰(계정) 전환 (2026-12-08 · 1단계 = 일본은 광고관리자 보기 전용): ACCT '' = 국내 · 'jp' = 일본 광고 계정. 버튼은 왼쪽 메뉴 맨 위(#acct-switch).
+   전환은 화면을 새로 열어서 한다 — 국내 상태(임시 저장·알림판·선택)가 일본 화면에 한 조각도 남지 않게. 고른 몰은 이 창을 닫을 때까지 유지(sessionStorage · 새 창은 늘 국내 · 12/8 사용자 결정).
+   광고관리자 저장 키(adc_admgr_*)는 계정별로 따로(jp:adc_admgr_*) · 일본에서 아직 없는 메뉴는 showMenu가 막거나 국내로 돌려보냄 · 서버 호출 잠금은 sbCall */
 const ssTake = k => { try { const v = sessionStorage.getItem(k); sessionStorage.removeItem(k); return v; } catch (e) { return null; } };
-let ACCT = ssTake('adc_acct') === 'jp' ? 'jp' : '';
+let ACCT = (() => { try { return sessionStorage.getItem('adc_acct') === 'jp' ? 'jp' : ''; } catch (e) { return ''; } })();
+const ACCT_SOON = ['ptest', 'bydate', 'upload'];   // 일본몰로 열 예정인 메뉴 — 지금은 '준비 중'. 그 밖(광고관리자 제외)은 '국내만'
 const acctKey = (k, a = ACCT) => a && k.startsWith('adc_admgr_') ? a + ':' + k : k;
-function acctSwitch(a, menu) { try { if (a) sessionStorage.setItem('adc_acct', a); sessionStorage.setItem('adc_menu', menu || 'admgr'); } catch (e) { /* 저장이 막혀 있으면 국내 첫 화면으로 열림 */ } location.reload(); }
+function acctSwitch(a, menu, note) {
+  try { if (a) sessionStorage.setItem('adc_acct', a); else sessionStorage.removeItem('adc_acct'); sessionStorage.setItem('adc_menu', menu || 'admgr'); if (note) sessionStorage.setItem('adc_note', note); } catch (e) { /* 저장이 막혀 있으면 국내 첫 화면으로 열림 */ }
+  location.reload();
+}
+function acctPick(a) { if (a !== ACCT) acctSwitch(a, a ? 'admgr' : curMenu); }   // 일본으로: 광고관리자부터 · 국내로: 보던 메뉴 그대로
+/* 몰 표시 — 버튼 켜짐·일본일 때 화면 색(body.acct-jp)·메뉴마다 '준비 중'/'국내만' 딱지. 버튼은 광고관리자를 볼 수 있는 계정에만 (일본은 아직 그 메뉴뿐) */
+function acctUi(authed) {
+  const sw = $('acct-switch'); if (!sw) return;
+  const adm = document.querySelector('.side-menu .menu-item[data-menu="admgr"]'), can = !!adm && adm.style.display !== 'none';
+  if (authed && ACCT && !can) return acctSwitch('', 'ptest');   // 광고관리자 권한이 없는데 일본으로 남아 있으면 국내로
+  sw.style.display = can ? '' : 'none';
+  sw.querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.acct || '') === ACCT));
+  document.body.classList.toggle('acct-jp', !!ACCT);
+  document.querySelectorAll('.menu-item[data-menu]').forEach(el => { const k = el.dataset.menu, t = !ACCT || k === 'admgr' ? '' : ACCT_SOON.includes(k) ? '준비 중' : '국내만';
+    el.classList.toggle('acct-dim', !!t); if (t) el.dataset.acctTag = t; else delete el.dataset.acctTag; });
+}
 function lsGet(k, d) { try { const v = JSON.parse(localStorage.getItem(acctKey(k))); return v ?? d; } catch(e) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(acctKey(k), JSON.stringify(v)); } catch(e) { toast('저장 실패 — 저장 공간이 가득 찼을 수 있어요'); } }
 
@@ -175,7 +191,11 @@ function menuDrawer(open) {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('menu-open')) menuDrawer(false); });
 function showMenu(key) {
   if (key !== 'mycre' && key !== 'bydate' && key !== 'brief' && typeof dnrbPerms === 'function' && dnrbPerms() && !(dnrbPerms().menus || []).includes(key)) { toast('이 메뉴는 권한이 없어요'); return; }   // 내 소재 성과는 로그인한 누구나 (돈이 안 보이는 화면)
-  if (ACCT && key !== 'admgr') return acctSwitch('', key);   // 일본 계정은 광고관리자만 — 다른 메뉴는 국내로 돌아가서 연다
+  if (ACCT && key !== 'admgr') {   // 일본몰은 아직 광고관리자만
+    if (ACCT_SOON.includes(key)) { menuDrawer(false); toast('일본몰은 이 메뉴를 아직 준비 중이에요 — 지금은 광고관리자만 볼 수 있어요'); return; }
+    const label = (document.querySelector(`.side-menu .menu-item[data-menu="${key}"]`) || {}).textContent || '이 메뉴';
+    return acctSwitch('', key, `국내몰로 돌아왔어요 — ${label.trim()}는 국내만 있어요`);
+  }
   menuDrawer(false);
   curMenu = key;
   if ((key === 'home' || key === 'compare') && $('mg-analysis').style.display === 'none') menuGroupToggle('analysis', true);   // 접힌 묶음 안 메뉴로 가면 펼쳐서 활성 표시가 보이게
@@ -270,10 +290,12 @@ async function restoreFromServer(day) {
 document.addEventListener('DOMContentLoaded', async () => {
   const p = getPeriod();
   $('pd-start').value = p.s; $('pd-end').value = p.e;
-  updateHdr();
+  updateHdr(); acctUi();
   menuGroupToggle('analysis', !!lsGet('adc_mg_analysis', false));
   await authInit();    // 로그인(워크스페이스 자동 로그인 포함)을 먼저 — 첫 화면 요청이 로그인 전에 나가 401 → 새 세션을 지우던 경합 (2026-10-27)
-  const m0 = ssTake('adc_menu');   // 계정 전환으로 새로 열린 경우 — 보던 메뉴로
-  showMenu(m0 && $('sec-' + (ADMGR_SOLO[m0] ? 'admgr' : m0)) ? m0 : 'ptest');   // 첫 화면 = 소재 업로드 (2026-09-11: 분석 메뉴는 CSV 기반 옛 기능이라 접어 둠)
+  acctUi(true);
+  const m0 = ssTake('adc_menu'), note = ssTake('adc_note');   // 몰 전환으로 새로 열린 경우 — 보던 메뉴로
+  showMenu(ACCT ? 'admgr' : m0 && $('sec-' + (ADMGR_SOLO[m0] ? 'admgr' : m0)) ? m0 : 'ptest');   // 첫 화면 = 소재 업로드 (2026-09-11: 분석 메뉴는 CSV 기반 옛 기능이라 접어 둠) · 일본몰은 광고관리자
+  if (note) setTimeout(() => toast(note), 400);
   backupToServer().then(d => { if (d) console.info('서버 백업 완료', d.day, d.bytes + 'B'); }).catch(e => console.warn('서버 백업 실패', e.message));   // 하루 1회, 실패해도 조용히(콘솔만)
 });

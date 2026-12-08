@@ -50,6 +50,18 @@ body {
   background: #4f46e5; color: #fff;
   border-color: transparent; box-shadow: 0 2px 8px rgba(79,70,229,.25);
 }
+/* 몰 전환 (2026-12-08): 왼쪽 메뉴 맨 위 [국내 | 일본]. 일본일 때(body.acct-jp)는 색을 장밋빛으로 바꿔 어느 몰인지 놓치지 않게 */
+.acct-switch { display: flex; padding: 3px; border-radius: 12px; background: #ececf4; margin-bottom: 6px; }
+.acct-switch button { flex: 1; border: none; background: transparent; padding: 9px 0; border-radius: 9px; font-size: .86rem; font-weight: 800; color: #6b7280; cursor: pointer; font-family: inherit; }
+.acct-switch button.on { background: #fff; color: #1e1b4b; box-shadow: 0 1px 2px rgba(17,24,39,.1); cursor: default; }
+.acct-badge { display: none; }
+body.acct-jp .acct-switch { background: #ffe4e6; }
+body.acct-jp .acct-switch button.on { background: #be123c; color: #fff; }
+body.acct-jp .top-header h1 .acct-badge { display: inline-block; padding: 3px 10px; border-radius: 999px; background: #be123c; color: #fff; font-size: .72rem; font-weight: 800; }
+body.acct-jp .menu-item.active { background: #be123c; box-shadow: 0 2px 8px rgba(190,18,60,.25); }
+.menu-item.acct-dim { opacity: .55; }
+.side-menu .menu-item[data-acct-tag] { position: relative; }
+.side-menu .menu-item[data-acct-tag]::after { content: attr(data-acct-tag); position: absolute; top: -7px; right: 10px; padding: 1px 7px; border-radius: 999px; background: #fff; border: 1px solid #e5e7eb; color: #6b7280; font-size: .6rem; font-weight: 700; white-space: nowrap; }   /* 오른쪽 위 모서리에 얹는다 — 줄 안에 넣으면 '어제 광고 보고서'가 두 줄이 됨 */
 .page-sec { display: none; }
 
 /* ── 섹션 카드 ── */
@@ -504,9 +516,6 @@ textarea.inp { resize: vertical; min-height: 64px; }
 #sec-admgr .ag-seg button { border: none; background: transparent; padding: 6px 12px; border-radius: 8px; font-size: .78rem; font-weight: 700; color: #6b7280; cursor: pointer; font-family: inherit; min-height: 30px; }
 #sec-admgr .ag-seg button.on { background: #fff; color: #1e1b4b; box-shadow: 0 1px 2px rgba(17,24,39,.08); }
 /* 계정 전환 (2026-12-08): 국내 | 일본 · 일본 화면의 보기 전용 안내 줄 */
-#sec-admgr .ag-acct { flex: none; }
-#sec-admgr .ag-acct button { white-space: nowrap; }
-#sec-admgr .ag-acct button.on { cursor: default; }
 #sec-admgr .ag-acct-note { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 12px; padding: 10px 14px; border-radius: 10px; background: #eef2ff; border: 1px solid #c7d2fe; color: #3730a3; font-size: .78rem; line-height: 1.5; }
 #sec-admgr .ag-acct-note span { color: #4b5563; }
 #sec-admgr .ag-check { display: inline-flex; align-items: center; gap: 5px; font-size: .78rem; font-weight: 700; color: #4b5563; cursor: pointer; }
@@ -649,7 +658,6 @@ summary::-webkit-details-marker { display: none; }
   #sec-admgr .ag-hide-m { display: none !important; }
   #sec-admgr .ag-bar { flex-wrap: nowrap; gap: 6px; margin-bottom: 8px; }
   #sec-admgr .ag-mtitle { display: block; font-size: 19px; font-weight: 800; color: #1e1b4b; white-space: nowrap; }
-  #sec-admgr .ag-bar:has(.ag-acct) .ag-mtitle { display: none; }   /* 폰: 계정 전환 버튼이 제목 자리를 쓴다 (둘 다 두면 한 줄에 안 들어감 · 2026-12-08) */
   #sec-admgr .ag-bar .ag-pill { padding: 4px 9px; font-size: 12px; white-space: nowrap; }
   #sec-admgr .ag-bar .ag-btn { width: 44px; min-height: 44px; padding: 0; justify-content: center; flex: none; }
   #sec-admgr .ag-bar .btn-analyze.ag-btn { order: 3; }
