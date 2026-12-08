@@ -1125,6 +1125,14 @@ test('bydateOffDay: UTC 끈 시각 → 한국 날짜·며칠 전 (자정 넘김 
   assert.equal(f(''), null); assert.equal(f(undefined), null);
 });
 
+test('bydateRetest: 하루 넘게 꺼졌다 켠 것만, 켠 뒤 14일까지', () => {
+  const f = g('bydateRetest'), now = Date.parse('2026-12-08T03:00:00Z');
+  assert.equal(f({ reon_at: '2026-12-08T01:40:00Z', reon_off: '2026-11-02T10:49:00Z' }, now), true);    // 35일 꺼졌다 오늘 켬
+  assert.equal(f({ reon_at: '2026-10-31T14:44:30Z', reon_off: '2026-10-31T14:44:12Z' }, now), false);   // 올릴 때 꺼진 채 만들고 바로 켬
+  assert.equal(f({ reon_at: '2026-11-01T01:00:00Z', reon_off: '2026-10-28T14:00:00Z' }, now), false);   // 켠 지 14일 넘음
+  assert.equal(f({}, now), false);
+});
+
 console.log(`\n모두 통과 (${n}개)`);
 
 function loadSource() {

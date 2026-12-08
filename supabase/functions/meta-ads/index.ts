@@ -557,7 +557,7 @@ async function mycreAce(): Promise<AceRule> {
   const n = (v: unknown, d: number, lo: number, hi: number) => { const x = Number(v); return isFinite(x) && x >= lo && x <= hi ? x : d; };
   return { top: n(a?.top, ACE_DEFAULT.top, 1, 100), roas: n(a?.roas, ACE_DEFAULT.roas, 0, 100), pur: n(a?.pur, ACE_DEFAULT.pur, 0, 100000) };
 }
-const mycreKey = (today: string, camps: { id: string }[], ace: AceRule = ACE_DEFAULT, range: MyRange | null = null) => { let h = 5381; for (const ch of camps.map((x) => x.id).sort().join(",") + `|${ace.top}|${ace.roas}|${ace.pur}`) h = ((h << 5) + h + ch.charCodeAt(0)) >>> 0; return `meta:mycre:v14:${today}:${camps.length}-${h.toString(36)}:${range ? range.since + "_" + range.until : "all"}`; };
+const mycreKey = (today: string, camps: { id: string }[], ace: AceRule = ACE_DEFAULT, range: MyRange | null = null) => { let h = 5381; for (const ch of camps.map((x) => x.id).sort().join(",") + `|${ace.top}|${ace.roas}|${ace.pur}`) h = ((h << 5) + h + ch.charCodeAt(0)) >>> 0; return `meta:mycre:v15:${today}:${camps.length}-${h.toString(36)}:${range ? range.since + "_" + range.until : "all"}`; };
 /* 내 소재 성과의 기간 (2026-09-22 사용자 요청: 누적 대신 오늘·어제·최근 7/14/30일·직접 설정) — 최근 N일은 광고관리자·Meta와 같이 오늘을 빼고 센다 */
 type MyRange = { since: string; until: string; label: string };
 function mycreRange(url: URL, today: string): MyRange {
@@ -609,11 +609,12 @@ async function snapshotCampAds(c: Creds, campIds: string[], today: string) {
    한 번에 최대 steps 구간(구간 = 3일, 활동 로그가 페이지 상한에 걸리면 반으로 줄여 다시)만 나아간다 — 처음엔 62일 전부터 따라잡고, 그 뒤엔 매번 '지난번 이후'만 받는다.
    캠페인을 통째로 끈 경우는 세트 이벤트가 없어 날짜가 안 붙는다. */
 const OFF_PAGES = 10;
-async function offDatesAdvance(c: Creds, steps = 2): Promise<{ off: Record<string, string>; upto: string; caught: boolean }> {
-  const r0 = await dbRest("shared_state?key=eq.set_off_dates&select=data");
-  const st = ((r0.ok ? (await r0.json())[0]?.data : null) ?? {}) as { upto?: string; off?: Record<string, string> };
-  const off = { ...(st.off ?? {}) }, now = Date.now();
-  let upto = st.upto ? Date.parse(st.upto) : now - 62 * 86400_000, moved = false;
+type Reon = Record<string, { at: string; off: string }>;   // 다시 켠 기록 (2026-12-08 재테스트중 표시) — 꺼져 있던 걸 켠 시각(at)과 그 전에 꺼진 시각(off). 다시 끄면 지운다
+async function offDatesAdvance(c: Creds, steps = 2, reset = false): Promise<{ off: Record<string, string>; reon: Reon; upto: string; caught: boolean }> {
+  const r0 = reset ? null : await dbRest("shared_state?key=eq.set_off_dates&select=data");   // reset: 저장분을 버리고 88일 전부터 다시 (규칙이 바뀌었을 때)
+  const st = ((r0 && r0.ok ? (await r0.json())[0]?.data : null) ?? {}) as { upto?: string; off?: Record<string, string>; reon?: Reon };
+  const off = { ...(st.off ?? {}) }, reon: Reon = { ...(st.reon ?? {}) }, now = Date.now();
+  let upto = st.upto ? Date.parse(st.upto) : now - (reset ? 88 : 62) * 86400_000, moved = false;
   for (let i = 0; i < steps && upto < now - 60_000; i++) {
     const from = upto - 10 * 60_000;   // 10분 겹쳐 받는다 (같은 이벤트를 두 번 얹어도 결과는 같다)
     let to = Math.min(now, from + 3 * 86400_000), rows: Record<string, unknown>[] = [];
@@ -626,16 +627,20 @@ async function offDatesAdvance(c: Creds, steps = 2): Promise<{ off: Record<strin
       let nv = 0; try { const raw = x.extra_data; const extra = typeof raw === "string" ? JSON.parse(raw) : (raw as Record<string, unknown>) ?? {}; nv = num(((extra.run_status ?? {}) as Record<string, unknown>).new_value); } catch { /* 없음 */ }
       return { t: Date.parse(String(x.event_time ?? "")), id: String(x.object_id ?? ""), on: nv === 1 };
     }).filter((x) => x.id && !isNaN(x.t)).sort((a, b) => a.t - b.t);   // 오래된 것부터 얹어 마지막 상태가 남게
-    for (const e of ev) { if (e.on) delete off[e.id]; else off[e.id] = new Date(e.t).toISOString(); }
+    for (const e of ev) {   // 켬: 꺼진 기록이 있을 때만 '다시 켬'으로 옮긴다(겹쳐 받은 같은 이벤트가 또 와도 그대로) · 끔: 꺼진 시각을 적고 다시 켠 기록은 지움
+      if (e.on) { if (off[e.id]) { reon[e.id] = { at: new Date(e.t).toISOString(), off: off[e.id] }; delete off[e.id]; } }
+      else { off[e.id] = new Date(e.t).toISOString(); delete reon[e.id]; }
+    }
     upto = to; moved = true;
   }
   if (moved) {
     const old = now - 120 * 86400_000; for (const [k, v] of Object.entries(off)) if (Date.parse(v) < old) delete off[k];
+    for (const [k, v] of Object.entries(reon)) if (Date.parse(v.at) < old) delete reon[k];
     const ver = new Date().toISOString();
     await dbRest("shared_state?on_conflict=key", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-      body: JSON.stringify({ key: "set_off_dates", data: { upto: new Date(upto).toISOString(), off }, ver, updated_by: "meta-ads", updated_at: ver }) });
+      body: JSON.stringify({ key: "set_off_dates", data: { upto: new Date(upto).toISOString(), off, reon }, ver, updated_by: "meta-ads", updated_at: ver }) });
   }
-  return { off, upto: new Date(upto).toISOString(), caught: upto >= now - 60_000 };
+  return { off, reon, upto: new Date(upto).toISOString(), caught: upto >= now - 60_000 };
 }
 async function buildMycre(c: Creds, today: string, camps: { id: string; name: string }[] = [], ace: AceRule = ACE_DEFAULT, range: MyRange | null = null) {
   type R = Record<string, unknown>;
@@ -798,7 +803,9 @@ async function buildMycre(c: Creds, today: string, camps: { id: string; name: st
   });   // hidden(테스트 소재 탭에서 '목록에서 제거')도 그대로 보낸다 — 관리자의 목록 정리일 뿐, 만든 사람에게는 결과 기록이다
   try {   // 꺼진 날짜 — 소재만 끈 건 광고 id, 세트가 꺼진 건 세트 id로 찾는다. 실패해도 화면은 날짜 없이 그대로
     const od = await offDatesAdvance(c);
-    const put = (s: Record<string, unknown>) => { const es = String(s.effective_status ?? ""); const at = es === "PAUSED" ? od.off[String(s.id)] : es === "ADSET_PAUSED" ? od.off[String(s.adset_id)] : ""; if (at) s.off_at = at; };
+    const put = (s: Record<string, unknown>) => { const es = String(s.effective_status ?? ""); const at = es === "PAUSED" ? od.off[String(s.id)] : es === "ADSET_PAUSED" ? od.off[String(s.adset_id)] : ""; if (at) s.off_at = at;
+      if (es === "ACTIVE") { const r = [od.reon[String(s.id)], od.reon[String(s.adset_id)]].filter(Boolean).sort((a, b) => b.at.localeCompare(a.at))[0]; if (r) { s.reon_at = r.at; s.reon_off = r.off; } }   // 켜진 것: 소재·세트 중 더 나중에 다시 켠 쪽
+    };
     for (const a of out as Record<string, unknown>[]) { put(a); for (const s of (a.sets ?? []) as Record<string, unknown>[]) put(s); }
   } catch (e) { if (isRateLimit(e)) throw e; }
   return { fetched_at: new Date().toISOString(), scope: camps.map((x) => x.name || x.id), range: range ? { since: range.since, until: range.until, label: range.label } : null, ads: out };
@@ -1208,8 +1215,8 @@ async function handle(req: Request): Promise<Response> {
     // 한계: 세트 스위치를 직접 끈 것 기준 — 캠페인을 통째로 끈 경우는 세트 이벤트가 없어 안 잡힌다 (가이드 §7-4).
     // 세트 켜짐/꺼짐 변경 이력 (2026-10-24) — 기간 안의 update_ad_set_run_status 전부 (테스트 세트 포함), 세트 이름 붙여서. 5분 캐시
     if (action === "offdates") {   // 꺼진 날짜 저장분 따라잡기·확인 (관리자) — 처음 62일치를 채울 때 여러 번 부른다
-      const od = await offDatesAdvance(c, Math.min(8, Math.max(1, Math.round(num(url.searchParams.get("steps") ?? "4")))));
-      return json({ upto: od.upto, caught: od.caught, n: Object.keys(od.off).length });
+      const od = await offDatesAdvance(c, Math.min(8, Math.max(1, Math.round(num(url.searchParams.get("steps") ?? "4")))), url.searchParams.get("reset") === "1");
+      return json({ upto: od.upto, caught: od.caught, n: Object.keys(od.off).length, reon: Object.keys(od.reon).length });
     }
     if (action === "statusevents") {
       const s = url.searchParams.get("start_date") ?? seoulToday();
