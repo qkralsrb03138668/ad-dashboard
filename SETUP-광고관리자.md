@@ -127,3 +127,9 @@ GitHub Pages 대신 로컬 파일로 열거나, config.js만 따로 넣은 사�
 3. `supabase functions deploy meta-ads --project-ref <프로젝트>`로 다시 배포합니다.
 
 배포 전이거나 계정 번호가 없으면 일본 화면에 "아직 연결 전이에요"만 뜨고 국내 화면은 그대로입니다. 통화(원·엔)는 계정에서 읽어 표시합니다.
+
+**소재 업로드(일본) — 2026-12-08**: 일본을 고르면 소재 등록이 일본 계정 보관함으로 올라가고, 등록 기록은 `creatives.mall='jp'`로 따로 쌓입니다(국내 목록·대기 숫자와 안 섞임). 상품은 일본몰(카페24 shop 4)에 진열·판매 중인 것만 나오고 주소는 `jp.danarobe.com` 상품 페이지입니다. 순서를 지켜 주세요.
+
+1. SQL Editor에서 `supabase/migrations/0025_creatives_mall.sql` 실행 (먼저)
+2. `supabase functions deploy meta-upload --project-ref <프로젝트>`
+3. 쓰기 토큰(`META_WRITE_TOKEN`)의 시스템 사용자에게 일본 광고 계정 권한(광고 관리)이 있어야 파일이 올라갑니다.

@@ -68,7 +68,11 @@ async function sbCall(fn, params, payload, _retried) {
   /* 일본 계정 = 보기 전용 (2026-12-08): Meta 읽기 몇 가지만 acct를 붙여 보내고, 그 밖의 Meta 함수(예산·업로드)와 모든 쓰기 요청은 여기서 막는다 — 버튼을 숨기는 것과 별개의 마지막 문 */
   if (ACCT) {
     if (fn === 'meta-ads' && payload === undefined && ACCT_READ.includes((params || {}).action)) params = { ...params, acct: ACCT };
-    else if (fn.startsWith('meta-') || (payload !== undefined && fn !== 'auth-admin')) throw new Error('일본 계정은 아직 보기 전용이에요 — 이 기능은 국내 계정에서 써 주세요');
+    else if (fn === 'meta-upload' && ACCT_UP.includes((params || {}).action)) {   // 소재 등록 (2026-12-08) — 일본 보관함·일본 등록 목록
+      if (payload !== undefined && !sbCall.jpUp) await sbCall('meta-upload', { action: 'status' });   // 쓰기 전에 서버가 일본 계정을 아는지 먼저 확인 — 배포 전 서버는 acct를 무시하고 국내 보관함에 올려 버린다
+      params = { ...params, acct: ACCT };
+    }
+    else if (fn.startsWith('meta-') || (payload !== undefined && fn !== 'auth-admin')) throw new Error('일본 계정은 아직 보기·소재 등록까지만 돼요 — 이 기능은 국내 계정에서 써 주세요');
   }
   const url = cfg.SUPABASE_URL + '/functions/v1/' + fn + '?' + new URLSearchParams(params);
   const headers = metaHeaders(cfg);
@@ -86,7 +90,8 @@ async function sbCall(fn, params, payload, _retried) {
   try { body = text ? JSON.parse(text) : {}; } catch { /* JSON 아님 — 아래에서 처리 */ }
   if (body && !body.error && res.ok) {
     // 일본 요청인데 응답에 일본 표시가 없다 = 서버가 아직 계정 전환을 모른다(배포 전) → 국내 숫자를 일본이라고 보여주지 않는다
-    if (ACCT && fn === 'meta-ads' && body.acct !== ACCT) throw new Error('일본 계정이 아직 연결 전이에요 — 서버 함수(meta-ads)를 배포하면 열려요');
+    if (ACCT && (fn === 'meta-ads' || fn === 'meta-upload') && body.acct !== ACCT) throw new Error(`일본 계정이 아직 연결 전이에요 — 서버 함수(${fn})를 배포하면 열려요`);
+    if (ACCT && fn === 'meta-upload') sbCall.jpUp = true;
     return body;
   }
   /* 워크스페이스(SSO) 세션과 401 (2026-09-21):
@@ -126,6 +131,7 @@ async function sbCall(fn, params, payload, _retried) {
 }
 const SB_HTTP_MSG = { 401: '로그인이 필요해요 (세션 만료 — 새로고침 후 다시 로그인)', 403: '권한이 없어요 (관리자만)', 413: '보내는 데이터가 너무 커요 (서버 한도 초과)', 429: '요청이 너무 잦아요 — 잠시 후 다시 시도' };
 const ACCT_READ = ['hierarchy', 'usage', 'creatives', 'preview', 'adstats', 'adcopy', 'targeting', 'hourlystats', 'mycre'];   // 일본 계정에서 부르는 Meta 읽기 (서버 JP_ACTIONS 안)
+const ACCT_UP = ['status', 'creatives_list', 'aliases', 'jp_products', 'video_src', 'video_status', 'media_urls', 'image', 'video_start', 'video_chunk', 'video_finish', 'creative_add', 'creative_save', 'creative_del'];   // 일본 계정에서 부르는 소재 등록 (서버 meta-upload JP_ACTIONS와 같은 목록)
 function metaGet(params) { return sbCall('meta-ads', params); }
 function metaPost(params, payload) { return sbCall('meta-ads', params, payload); }
 /* meta-budget 함수 (예산 쓰기) — 읽기 함수와 분리된 별도 엔드포인트 */

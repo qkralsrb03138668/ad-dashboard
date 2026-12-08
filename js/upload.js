@@ -22,6 +22,7 @@ function renderUpload() {
 /* ② 등록된 소재(대기) 자동 채움 — 파일은 이미 Meta 보관함에 있어 전송 없이 바로 생성 */
 /* 메뉴 배지: 광고 생성 대기 중인 등록 소재 수 (관리자 화면) */
 async function uplBadgeRefresh() {
+  if (ACCT) return;   // 일본몰은 광고 업로드가 아직 없다 — 대기 숫자를 붙이지 않는다
   if (typeof admgrCfg !== 'function' || !admgrCfg() || (typeof authIsAdmin === 'function' && !authIsAdmin())) return;
   let n = 0;
   for (let i = 0; i < 50 && typeof reg === 'object' && reg.listLoading; i++) await new Promise(r => setTimeout(r, 200));   // 첫 화면이 같은 목록을 받는 중이면 기다렸다가 재사용 (2026-10-26 점검)

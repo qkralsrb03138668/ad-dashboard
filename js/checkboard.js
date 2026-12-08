@@ -217,6 +217,11 @@ function ptDelAll() {
 
 function renderPTest() {
   if (typeof regStepsRender === 'function') { regStepsRender(); regTagsRender(); if (reg.products) regRecentRender(); }
+  if (ACCT) {   // 일본몰: 체크보드(국내 제작 현황판) 없이 소재 등록·등록 목록만 — 보드 칸은 화면에서 숨김(.jp-hide)
+    if (!reg.list && !reg.listLoading && admgrCfg()) regRefresh();
+    if (reg.list) regRenderList();
+    return;
+  }
   ptPull().then(ch => { if (ch) renderPTest(); });   // 계정 공유본 (1분에 1번) — 바뀌었으면 다시 그림
   ptSyncNote();
   if (!pt.products.length && (pt.hidden || []).length) pt.hidden = [];   // 보드가 비었는데 숨김만 남은 상태(전체 삭제 직후 등) → 자동 복구

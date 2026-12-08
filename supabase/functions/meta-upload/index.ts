@@ -25,15 +25,21 @@
 //
 // 보안: DASH_KEY + 매 쓰기 요청 PIN(WRITE_PIN, meta-budget과 동일 규칙: 15분 5회 잠금) + 일예산 상한 300,000원.
 // 필요 secrets: META_WRITE_TOKEN, WRITE_PIN, DASH_KEY, META_AD_ACCOUNT_ID
+// 일본 계정(2026-12-08): ?acct=jp → META_AD_ACCOUNT_ID_JP 보관함 + creatives.mall='jp'. 소재 등록(JP_ACTIONS)만 열려 있고 광고 생성·복사는 국내만. 응답마다 acct:'jp'를 붙인다
+//   GET  ?action=jp_products&acct=jp       → { nos:[…] } 일본몰(카페24 shop_no=4)에 진열·판매 중인 상품 번호 (30분 캐시)
 // ═══════════════════════════════════════════════
 import { cacheGet, cacheSet, dbRest, getAuth, canAct, denyAct, handleOptions, json , maskTok } from "../_shared/util.ts";
 import { NOTE_RE, stripLeadNotes } from "../_shared/copy-check.ts";
+import { API_BASE, apiGet, getAccessToken } from "../_shared/cafe24.ts";
 const makerKey = (v: unknown) => /^[a-z0-9_]{1,30}$/.test(String(v ?? "")) ? String(v) : null;   // creatives.maker — 목록은 shared_state maker_list(화면에서 관리), 서버는 키 형식만 검사 (0018)
 
 const GRAPH = "https://graph.facebook.com/v23.0";
 const MAX_BUDGET = 300_000, MIN_BUDGET = 1_000;
 const env = (k: string) => Deno.env.get(k) ?? "";
-const ACCOUNT = (() => { const a = env("META_AD_ACCOUNT_ID"); return a.startsWith("act_") ? a : `act_${a}`; })();
+const act = (a: string) => a.startsWith("act_") ? a : `act_${a}`;
+const ACCOUNT = act(env("META_AD_ACCOUNT_ID"));
+const JP_ACTIONS = ["status", "creatives_list", "aliases", "jp_products", "video_src", "video_status", "media_urls", "image", "video_start", "video_chunk", "video_finish", "creative_add", "creative_save", "creative_del"];   // 일본 계정에 열어 둔 액션 — 소재 등록까지. 아래에서 ACCOUNT를 직접 쓰는 액션(광고 생성·복사)은 여기 없다
+const JP_SHOP = 4;   // 카페24 일본몰 shop_no (jp.danarobe.com)
 type Rec = Record<string, unknown>;
 
 async function clearMetaCaches(): Promise<void> {   // 예산·광고 변경 후 화면이 바로 새 값을 보도록 (meta-budget과 같은 규칙)
@@ -189,13 +195,24 @@ async function createCreative(model: Rec, name: string, media: Rec, text: Rec, v
   return String(r.id);
 }
 
-Deno.serve(async (req) => {
+Deno.serve(async (req) => {   // 일본 요청의 응답에는 acct:'jp' — 화면이 '이 서버는 일본 계정을 안다'를 확인한 뒤에만 쓰기를 보낸다 (배포 전 서버는 국내 보관함에 올려 버리므로)
+  const r = await handle(req);
+  if (new URL(req.url).searchParams.get("acct") !== "jp" || req.method === "OPTIONS") return r;
+  const b = await r.clone().json().catch(() => null);
+  return b && typeof b === "object" && !Array.isArray(b) ? json({ ...b, acct: "jp" }, r.status) : r;
+});
+async function handle(req: Request): Promise<Response> {
   const opt = handleOptions(req);
   if (opt) return opt;
   const url = new URL(req.url);
   const action = url.searchParams.get("action") ?? "status";
   try {
     if (!env("DASH_KEY")) return json({ error: "DASH_KEY 미설정" }, 403);
+    const acct = url.searchParams.get("acct") === "jp" ? "jp" : "";
+    if (acct && !JP_ACTIONS.includes(action)) return json({ error: "일본 계정은 아직 소재 등록까지만 돼요 (이 기능은 국내 계정만)" }, 400);
+    if (acct && !env("META_AD_ACCOUNT_ID_JP")) return json({ error: "일본 광고 계정이 아직 연결되지 않았어요 (META_AD_ACCOUNT_ID_JP)" }, 400);
+    const A = acct ? act(env("META_AD_ACCOUNT_ID_JP")) : ACCOUNT;   // 보관함(이미지·영상)이 올라갈 계정
+    const mallQ = `&mall=eq.${acct}`;   // creatives 행은 몰별로 따로 (0025)
     // 미디어 업로드·조회는 마케터도, 광고 생성(create)·검증은 관리자만
     const me = await getAuth(req); if (!me) return json({ error: "로그인이 필요합니다" }, 401);
     if (me.perms) {   // SSO 사용자: 워크스페이스 세부 권한. 미디어 업로드(image/video_*)는 소재 등록에도 필요하므로 creative 권한으로도 허용
@@ -205,7 +222,7 @@ Deno.serve(async (req) => {
       if (need && !canAct(me, need)) return denyAct(need);
     } else if (["create", "validate", "diagnose", "verify", "ad_copy", "campaign_copy", "adset_repost", "ad_recreate", "product_merge", "adset_rename", "marker_sync"].includes(action) && me.role !== "admin") return json({ error: "권한이 없습니다 (관리자만)" }, 403);
 
-    if (action === "status") return json({ token_set: !!env("META_WRITE_TOKEN"), pin_set: !!env("WRITE_PIN"), account: ACCOUNT });
+    if (action === "status") return json({ token_set: !!env("META_WRITE_TOKEN"), pin_set: !!env("WRITE_PIN"), account: A });
     if (action === "model") return json(await readModel(url.searchParams.get("ad_id") ?? ""));
     if (action === "diagnose") {   // 쓰기 토큰이 페이지·인스타에 접근되는지 (크리에이티브 생성 전제조건)
       const adId = url.searchParams.get("ad_id") ?? "";
@@ -241,9 +258,24 @@ Deno.serve(async (req) => {
       if (!/^[a-z_]{1,30}$/.test(st)) return json({ error: "status 형식 오류" }, 400);   // PostgREST 필터에 그대로 들어가므로 (2026-10-26 보안 점검)
       const limit = Math.min(500, Number(url.searchParams.get("limit") ?? 200));
       const q = st === "all" ? "" : `&status=eq.${st}`;
-      const r = await dbRest(`creatives?select=*${q}&order=created_at.desc&limit=${limit}`);
+      let r = await dbRest(`creatives?select=*${q}${mallQ}&order=created_at.desc&limit=${limit}`);
+      if (!r.ok && !acct) r = await dbRest(`creatives?select=*${q}&order=created_at.desc&limit=${limit}`);   // mall 칸(0025)을 아직 안 만든 DB — 국내 목록은 전처럼
       if (!r.ok) return json({ error: `목록 실패: ${await r.text()}` }, 500);
       return json({ rows: await r.json() });
+    }
+    if (action === "jp_products") {   // 일본몰에 진열·판매 중인 상품 번호 — 소재 등록의 상품 검색을 이 안으로 좁힌다 (상품번호는 국내몰과 같음)
+      const key = "upload:jp_products", hit = await cacheGet(key, 30 * 60 * 1000);
+      if (hit) return json(hit);
+      const token = await getAccessToken(), nos: number[] = [];
+      // ponytail: 최대 30페이지(3,000개) 상한 — cafe24-perf products와 같은 방식
+      for (let offset = 0; offset < 3000; offset += 100) {
+        const page = ((await apiGet(`${API_BASE}/admin/products?shop_no=${JP_SHOP}&display=T&selling=T&fields=product_no&limit=100&offset=${offset}`, token)).products ?? []) as Rec[];
+        for (const pr of page) nos.push(Number(pr.product_no));
+        if (page.length < 100) break;
+      }
+      const out = { shop_no: JP_SHOP, nos };
+      if (nos.length) await cacheSet(key, out);
+      return json(out);
     }
     if (action === "aliases") {
       const r = await dbRest("product_alias?select=core_name,product_no,product_name");
@@ -288,7 +320,7 @@ Deno.serve(async (req) => {
       const vids = ((body.video_ids ?? []) as unknown[]).map(String).filter((v) => /^\d{5,25}$/.test(v)).slice(0, 200);
       const images: Record<string, string> = {}, videos: Record<string, string> = {};
       for (let i = 0; i < hashes.length; i += 50) {
-        try { const r = await graph(`${ACCOUNT}/adimages`, { params: { hashes: JSON.stringify(hashes.slice(i, i + 50)), fields: "hash,url", limit: "50" } });
+        try { const r = await graph(`${A}/adimages`, { params: { hashes: JSON.stringify(hashes.slice(i, i + 50)), fields: "hash,url", limit: "50" } });
           for (const x of (r.data ?? []) as Rec[]) if (x.hash && x.url) images[String(x.hash)] = String(x.url); } catch { /* 일부 실패는 무시 */ }
       }
       for (let i = 0; i < vids.length; i += 50) {
@@ -624,6 +656,7 @@ Deno.serve(async (req) => {
         product_no: body.product_no ? Number(body.product_no) : null, product_name: body.product_name ? String(body.product_name).normalize("NFC").slice(0, 300) : null,
         url: body.url ? String(body.url).slice(0, 1000) : null, text: body.text ?? null, media,
         maker: makerKey(body.maker),   // 만든 사람 (2026-09-20) — 등록 화면에서 고른 값
+        ...(acct ? { mall: acct } : {}),   // 국내는 칸 기본값('') 그대로
       };
       if (!row.file_name) return json({ error: "file_name 필요" }, 400);
       const r = await dbRest("creatives", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify(row) });
@@ -640,7 +673,7 @@ Deno.serve(async (req) => {
       for (const k of ["product_no", "product_name", "url", "text", "file_name", "core_name", "regen"]) if (k in body) patch[k] = typeof body[k] === "string" ? String(body[k]).normalize("NFC") : body[k];
       if (patch.text && typeof (patch.text as Rec).message === "string") patch.text = { ...(patch.text as Rec), message: stripLeadNotes(String((patch.text as Rec).message)) };   // AI 안내 문단 제거
       if ("maker" in body) patch.maker = makerKey(body.maker);   // 만든 사람 고치기 (올린 사람 ≠ 만든 사람일 때)
-      const r = await dbRest(`creatives?id=eq.${id}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
+      const r = await dbRest(`creatives?id=eq.${id}${acct ? mallQ : ""}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(patch) });
       if (!r.ok) return json({ error: `수정 실패: ${await r.text()}` }, 500);
       const row = (await r.json())[0];
       if (row?.core_name && row?.product_no) {
@@ -651,20 +684,20 @@ Deno.serve(async (req) => {
       let applied = 0;
       const t = (body.text ?? null) as Rec | null;
       if (body.apply_product && row?.product_no && t && String(t.message ?? "").trim()) {
-        const others = await dbRest(`creatives?product_no=eq.${row.product_no}&status=eq.registered&id=neq.${id}&select=id,url,text`);
+        const others = await dbRest(`creatives?product_no=eq.${row.product_no}&status=eq.registered&id=neq.${id}${mallQ}&select=id,url,text`);   // 같은 몰의 소재에만 — 일본어 문구가 국내 소재로(또는 반대로) 번지지 않게
         for (const o of (others.ok ? await others.json() : []) as Rec[]) {
           if ((o.text as Rec | null)?.style === "test") continue;   // '테스트' 문구 소재는 상품 문구를 고쳐도 그대로 (2026-11-26)
           const pr = await dbRest(`creatives?id=eq.${o.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ text: { ...t, link: o.url || t.link }, regen: false }) });
           if (pr.ok) applied++;
         }
-        await dbRest("product_copy?on_conflict=product_no", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        if (!acct) await dbRest("product_copy?on_conflict=product_no", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },   // 상품 고정 문구는 국내(한국어) 것 — 일본 문구는 소재에만
           body: JSON.stringify({ product_no: row.product_no, product_name: row.product_name, text: { message: t.message, title: t.title ?? "", description: t.description ?? "", cta: t.cta ?? "LEARN_MORE" }, source: "manual", updated_at: new Date().toISOString(), updated_by: me.email }) }).catch(() => {});
       }
       return json({ row, applied });
     }
     if (action === "creative_del") {
       const id = String(body.id ?? ""); if (!/^[0-9a-f-]{36}$/.test(id)) return json({ error: "id 필요" }, 400);
-      const r = await dbRest(`creatives?id=eq.${id}&status=eq.registered`, { method: "DELETE", headers: { Prefer: "return=representation" } });
+      const r = await dbRest(`creatives?id=eq.${id}&status=eq.registered${acct ? mallQ : ""}`, { method: "DELETE", headers: { Prefer: "return=representation" } });
       if (!r.ok) return json({ error: `삭제 실패: ${await r.text()}` }, 500);
       return json({ ok: true, deleted: (await r.json()).length });
     }
@@ -675,7 +708,7 @@ Deno.serve(async (req) => {
       const file = form?.get("file");
       if (!(file instanceof File)) return json({ error: "file 필요" }, 400);
       const fd = new FormData(); fd.append("filename", file, file.name);
-      const r = await graph(`${ACCOUNT}/adimages`, { form: fd });
+      const r = await graph(`${A}/adimages`, { form: fd });
       const images = (r.images ?? {}) as Record<string, Rec>;
       const first = Object.values(images)[0];
       if (!first?.hash) return json({ error: "이미지 해시를 받지 못했습니다" }, 500);
@@ -684,7 +717,7 @@ Deno.serve(async (req) => {
     if (action === "video_start") {
       const size = Number(body.file_size ?? 0);
       if (!size) return json({ error: "file_size 필요" }, 400);
-      const r = await graph(`${ACCOUNT}/advideos`, { method: "POST", params: { upload_phase: "start", file_size: String(size) } });
+      const r = await graph(`${A}/advideos`, { method: "POST", params: { upload_phase: "start", file_size: String(size) } });
       return json({ video_id: r.video_id, session_id: r.upload_session_id, start_offset: Number(r.start_offset), end_offset: Number(r.end_offset) });
     }
     if (action === "video_chunk") {
@@ -693,11 +726,11 @@ Deno.serve(async (req) => {
       const fd = new FormData();
       fd.append("upload_phase", "transfer"); fd.append("upload_session_id", String(body.session_id)); fd.append("start_offset", String(body.start_offset));
       fd.append("video_file_chunk", chunk, "chunk");
-      const r = await graph(`${ACCOUNT}/advideos`, { form: fd });
+      const r = await graph(`${A}/advideos`, { form: fd });
       return json({ start_offset: Number(r.start_offset), end_offset: Number(r.end_offset) });
     }
     if (action === "video_finish") {
-      const r = await graph(`${ACCOUNT}/advideos`, { method: "POST", params: { upload_phase: "finish", upload_session_id: String(body.session_id), title: String(body.title ?? "") } });
+      const r = await graph(`${A}/advideos`, { method: "POST", params: { upload_phase: "finish", upload_session_id: String(body.session_id), title: String(body.title ?? "") } });
       return json({ ok: r.success !== false });
     }
 
@@ -750,4 +783,4 @@ Deno.serve(async (req) => {
   } catch (e) {
     return json({ error: maskTok(String((e as Error).message ?? e)).slice(0, 400) }, (e as { permanent?: boolean })?.permanent ? 422 : 500);
   }
-});
+}

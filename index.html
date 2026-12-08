@@ -18,7 +18,7 @@
       SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB5ZHhjcWZ6dGpvZ216dHZheXV4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgzNDEwNzQsImV4cCI6MjEwMzkxNzA3NH0.avyRkwNflDXm3eMygodg7bIf-IIwTrkg5Nv52Uo-c-0",
     }, window.DASH_CFG || {});
   </script>
-  <link rel="stylesheet" href="./css/style.css?v=202612081900" />
+  <link rel="stylesheet" href="./css/style.css?v=202612082300" />
 </head>
 <body>
 <!-- ═══ 로그인 게이트 (Supabase Auth) — 세션 없으면 앱을 가린다 ═══ -->
@@ -104,15 +104,16 @@
     <div class="section-card page-sec" id="sec-ptest">
       <div class="section-header"><h2><i class="fa-solid fa-upload" style="color:#4f46e5;font-size:.9em;"></i> 소재 업로드</h2>
         <button class="btn-ghost" style="padding:4px 10px;font-size:.74rem;" onclick="workLogOpen('reg')" title="누가 언제 어떤 소재를 등록·문구 저장했는지"><i class="fa-solid fa-clock-rotate-left"></i> 작업 내역</button>
-        <span class="hdr-note">칸 클릭: — → <b style="color:#1d4ed8;">제작완료</b> → <b style="color:#15803d;">진행중</b> → 해제 · <span id="pt-sync" title="체크보드는 서버에 저장돼 관리자·마케터 모든 계정이 같은 보드를 봅니다"></span></span></div>
+        <span class="hdr-note jp-hide">칸 클릭: — → <b style="color:#1d4ed8;">제작완료</b> → <b style="color:#15803d;">진행중</b> → 해제 · <span id="pt-sync" title="체크보드는 서버에 저장돼 관리자·마케터 모든 계정이 같은 보드를 봅니다"></span></span></div>
       <div class="section-body">
         <!-- 상품·유형 관리 도구 막대(상품 추가·카페24 불러오기·유형 추가·숨김 해제·삭제)는 2026-09-14 사용자 요청으로 제거 — 상품은 소재 등록 시 자동으로 보드에 추가된다 -->
         <!-- ═══ 소재 등록 (마케터·관리자) — 파일명→상품 매칭, Meta 보관함 업로드, 등록 기록 ═══ -->
         <div style="border:1px solid #e7e8ee;border-radius:12px;padding:16px;background:#fff;margin-bottom:22px;">
+          <div class="jp-only acct-note"><b><i class="fa-solid fa-earth-asia"></i> 일본 광고 계정에 등록돼요</b> — 일본몰에 진열·판매 중인 상품만 나오고, 주소는 일본몰(jp.danarobe.com) 상품 페이지로 들어가요. 광고 문구는 한국어 저장본을 쓰지 않아요 — 비워 두거나 일본어로 직접 넣으세요.</div>
           <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
             <b style="color:#1e1b4b;"><i class="fa-solid fa-cloud-arrow-up" style="color:#4f46e5;"></i> 소재 등록</b>
             <span id="reg-maker" class="filter-tabs" style="margin:0;gap:4px;align-items:center;order:3;margin-left:auto;"></span>
-            <span style="font-size:.74rem;color:#6b7280;">파일명 앞부분(첫 _ 앞)으로 카페24 상품을 찾아 URL을 자동 기입 · 파일은 Meta 광고 보관함에 올라가고 광고 업로드 탭에서 바로 쓸 수 있어요</span>
+            <span class="jp-hide" style="font-size:.74rem;color:#6b7280;">파일명 앞부분(첫 _ 앞)으로 카페24 상품을 찾아 URL을 자동 기입 · 파일은 Meta 광고 보관함에 올라가고 광고 업로드 탭에서 바로 쓸 수 있어요</span>
           </div>
           <!-- ① 상품 → ② 소구점 → ③ 파일 → ④ 등록 : 단계 표시 + 상품 검색(썸네일 목록·최근 상품) + 소구점 버튼 -->
           <div id="reg-steps" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:.74rem;"></div>
@@ -143,7 +144,7 @@
           <div class="control-bar" id="reg-bar" style="display:none;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-top:10px;">
             <button class="btn-ghost" onclick="regTextOpen(-1)"><i class="fa-solid fa-pen"></i> 전체 문구 기입</button>
             <button class="btn-ghost" id="reg-text-sel" onclick="regTextOpen(-2)" disabled><i class="fa-solid fa-pen-to-square"></i> 선택 문구 기입</button>
-            <button class="btn-ghost" onclick="regGenSel()" title="체크한 파일의 상품 문구를 AI로 생성 (같은 상품은 1회)"><i class="fa-solid fa-wand-magic-sparkles" style="color:#7c3aed;"></i> 선택 AI 문구 생성</button>
+            <button class="btn-ghost jp-hide" onclick="regGenSel()" title="체크한 파일의 상품 문구를 AI로 생성 (같은 상품은 1회)"><i class="fa-solid fa-wand-magic-sparkles" style="color:#7c3aed;"></i> 선택 AI 문구 생성</button>
             <button class="btn-analyze" id="reg-run" data-act="creative" style="margin-left:auto;" onclick="regRun()"><i class="fa-solid fa-check"></i> 등록</button>
             <span id="reg-noperm" style="display:none;margin-left:auto;font-size:.78rem;color:#b45309;font-weight:700;line-height:1.5;"><i class="fa-solid fa-lock"></i> 이 계정은 소재 등록 권한이 없어 [등록] 버튼이 안 보여요 — 워크스페이스 관리자에게 '소재 등록·수정' 권한을 요청하세요</span>
           </div>
@@ -155,9 +156,9 @@
           </div>
           <div id="reg-list" style="margin-top:8px;font-size:.8rem;color:#6b7280;"></div>
         </div>
-        <div id="pt-summary"></div>
+        <div class="jp-hide"><div id="pt-summary"></div>
         <div class="filter-tabs" id="pt-tabs"></div>
-        <div id="pt-body"></div>
+        <div id="pt-body"></div></div>
       </div>
     </div>
 
@@ -617,14 +618,14 @@
   <button class="menu-item" data-menu="mycre" data-role="marketer" onclick="showMenu('mycre')"><i class="fa-solid fa-chart-simple"></i>내 소재</button>
   <button class="menu-item" onclick="menuDrawer(true)"><i class="fa-solid fa-bars"></i>더보기</button>
 </nav>
-<script src="./js/core.js?v=202612082100"></script>
-<script src="./js/auth.js?v=202612081900"></script>
+<script src="./js/core.js?v=202612082300"></script>
+<script src="./js/auth.js?v=202612082300"></script>
 <script src="./js/home.js?v=202610061613"></script>
 <script src="./js/creatives.js?v=202610061613"></script>
-<script src="./js/checkboard.js?v=202610261800"></script>
-<script src="./js/register.js?v=202611091500"></script>
-<script src="./js/upload.js?v=202611042320"></script>
-<script src="./js/admgr.js?v=202612082100"></script>
+<script src="./js/checkboard.js?v=202612082300"></script>
+<script src="./js/register.js?v=202612082300"></script>
+<script src="./js/upload.js?v=202612082300"></script>
+<script src="./js/admgr.js?v=202612082300"></script>
 <script src="./js/admgr-budget.js?v=202612081500"></script>
 <script src="./js/admgr-tabs.js?v=202612081500"></script>
 <script src="./js/admgr-alerts.js?v=202612072300"></script>

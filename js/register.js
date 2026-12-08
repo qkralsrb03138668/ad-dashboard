@@ -13,7 +13,8 @@ const REG_KIND_TYPE = { image: '스토리', video: '릴스' };
 function coreName(n) { let s = String(n || '').normalize('NFC').replace(/[（）]/g, m => m === '（' ? '(' : ')'); for (let i = 0; i < 6; i++) s = s.replace(/\([^()]*\)|\[[^\[\]]*\]/g, ' '); return s.replace(/\s+/g, ' ').trim(); }
 function fileCore(fileName) { let n = String(fileName).normalize('NFC').replace(/\.[^.]+$/, ''); n = n.split('_')[0]; n = n.replace(/\s+\d{6}\b.*$/, ''); return coreName(n); }
 const normKey = s => coreName(s).toLowerCase().replace(/\s+/g, '');
-const productUrl = no => `${SHOP_URL}/product/detail.html?product_no=${no}`;
+const SHOP_URL_JP = (window.DASH_CFG && window.DASH_CFG.SHOP_URL_JP) || 'https://jp.danarobe.com';   // 일본몰 — 상품번호는 국내몰과 같다
+const productUrl = no => `${ACCT ? SHOP_URL_JP : SHOP_URL}/product/detail.html?product_no=${no}`;
 /* 썸네일: 로컬 파일은 브라우저 객체 URL(첫 장면), 등록된 소재는 Meta가 준 주소(영상 thumbnail_url · 이미지 url) */
 function mediaThumbHtml(src, kind, size) {
   const s = size || 44, box = `width:${s}px;height:${s}px;border-radius:6px;background:#f3f4f6;object-fit:cover;flex:none;`;
@@ -96,6 +97,10 @@ async function regStockLoad() {   // 등록 전 목록의 상품 재고 → 행�
 async function regLoadRefs(force) {
   if (force || !reg.products) reg.products = (await perfApi({ action: 'products' })).rows.map(r => ({ ...r, core: coreName(r.name), key: normKey(r.name) }));
   if (force || !reg.aliases) reg.aliases = (await uplCall({ action: 'aliases' })).rows;
+  if (ACCT && !reg.jpOnly) {   // 일본몰: 일본몰에 진열·판매 중인 상품만 고르게 (카페24 shop 4). 못 받으면 전체를 보여주고 알린다
+    try { const nos = new Set((await uplCall({ action: 'jp_products' })).nos); reg.products = reg.products.filter(p => nos.has(p.product_no)); reg.jpOnly = true; }
+    catch (e) { toast('일본몰 진열 상품을 못 받아 전체 상품이 나와요 — 일본몰에 있는 상품인지 확인하고 고르세요 (' + e.message + ')'); }
+  }
   $('reg-dl').innerHTML = reg.products.map(p => `<option value="${esc(p.name)}"></option>`).join('');
 }
 function regMatch(fileName) {
@@ -153,6 +158,7 @@ function regApplySavedCopies(rows, copies) {
   return n;
 }
 async function regLoadCopies() {
+  if (ACCT) return;   // 상품 고정 문구는 국내(한국어) 것 — 일본 소재에 붙이지 않는다
   const nos = [...new Set(reg.rows.filter(r => !r.done && r.product).map(r => r.product.product_no))].filter(no => !regCopies.has(no));
   if (nos.length) {
     try { for (const row of (await perfApi({ action: 'copy_get', product_nos: nos.join(',') })).rows) regCopies.set(row.product_no, row); }
@@ -185,6 +191,7 @@ async function regGenRows(rows) {
   if (ok) toast(`AI 문구 ${ok}개 생성 — 상품에 고정했어요. 열어서 다듬어도 돼요`);
 }
 async function regCopySave(product, text) {   // 직접 기입·수정한 문구를 그 상품에 고정
+  if (ACCT) return;   // 일본 문구는 그 소재에만 (상품 고정본은 한국어)
   try { const { row } = await perfApi({ action: 'copy_save' }, { product_no: product.product_no, product_name: product.name, text: { message: text.message, title: text.title, description: text.description, cta: text.cta } }); regCopies.set(product.product_no, row); }
   catch (e) { toast('상품 문구 저장 실패: ' + e.message); }
 }
@@ -228,7 +235,7 @@ function regPresetFilter() {
   box.innerHTML = rows.map(p => `<div onclick="regPresetPick('${p.product_no}')" style="display:flex;align-items:center;gap:10px;padding:7px 10px;cursor:pointer;border-bottom:1px solid #f1f5f9;">
       ${mediaThumbHtml(p.image, 'image', 40)}<div style="flex:1;min-width:0;"><div style="font-size:.84rem;color:#1e1b4b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.name)}</div>
       <div style="font-size:.7rem;color:#9ca3af;">${regVerTag(p.name) ? esc(regVerTag(p.name)) + ' · ' : ''}${esc(p.core)} · 등록 ${p.created ? p.created.slice(2).replace(/-/g, '.') : '-'} · 마진 ${Math.floor(Math.max(0, p.price - p.supply_price) / 1000)}</div></div></div>`).join('')
-    || '<div style="padding:12px;font-size:.8rem;color:#9ca3af;">검색 결과 없음 — 진열·판매 중 상품과 최근 60일 등록 상품만 나와요</div>';
+    || `<div style="padding:12px;font-size:.8rem;color:#9ca3af;">검색 결과 없음 — ${ACCT && reg.jpOnly ? '일본몰에 진열·판매 중인 상품만 나와요' : '진열·판매 중 상품과 최근 60일 등록 상품만 나와요'}</div>`;
 }
 function regPresetPick(no) {
   reg.preset = (reg.products || []).find(p => String(p.product_no) === String(no)) || null;
@@ -338,7 +345,7 @@ function regRender() {
             : !r.product ? `<div style="font-size:.7rem;color:#b45309;margin-top:3px;"><i class="fa-solid fa-triangle-exclamation"></i> 자동 매칭 실패 — ${r.cands.length ? '비슷한 상품을 골라주세요' : '아래에서 검색하세요'}</div>` : ''}
           <input class="inp" list="reg-dl" placeholder="🔍 상품명 검색" style="width:100%;font-size:.74rem;background:#fff;padding:4px 8px;margin-top:4px;" onchange="regSearch(${i}, this.value)" />${r.product ? stockBadge(r.product.product_no, true) : ''}`}</td>
         <td><input class="inp" value="${esc(r.url)}" style="min-width:220px;font-size:.74rem;background:#fff;padding:5px 8px;" oninput="reg.rows[${i}].url=this.value" ${r.done ? 'disabled' : ''} /></td>
-        <td style="text-align:center;white-space:nowrap;"><button class="btn-ghost" style="padding:3px 10px;font-size:.72rem;" onclick="regTextOpen(${i})" ${r.done ? 'disabled' : ''} title="${r.textFrom === 'saved' ? '이 상품에 저장된 문구' : r.textFrom === 'ai' ? 'AI가 방금 생성한 문구' : ''}">${r.text ? `<i class="fa-solid fa-check" style="color:#15803d;"></i> ${r.textFrom === 'saved' ? '저장 문구' : r.textFrom === 'ai' ? 'AI 문구' : '기입됨'}` : '<i class="fa-solid fa-pen"></i> 기입'}</button>${!r.done && r.product && !r.text ? `<button class="btn-ghost" style="padding:3px 8px;font-size:.72rem;margin-left:4px;" onclick="regGen(${i})" title="이 상품 문구를 AI로 생성해 상품에 고정"><i class="fa-solid fa-wand-magic-sparkles" style="color:#7c3aed;"></i> AI</button>` : ''}</td>
+        <td style="text-align:center;white-space:nowrap;"><button class="btn-ghost" style="padding:3px 10px;font-size:.72rem;" onclick="regTextOpen(${i})" ${r.done ? 'disabled' : ''} title="${r.textFrom === 'saved' ? '이 상품에 저장된 문구' : r.textFrom === 'ai' ? 'AI가 방금 생성한 문구' : ''}">${r.text ? `<i class="fa-solid fa-check" style="color:#15803d;"></i> ${r.textFrom === 'saved' ? '저장 문구' : r.textFrom === 'ai' ? 'AI 문구' : '기입됨'}` : '<i class="fa-solid fa-pen"></i> 기입'}</button>${!r.done && r.product && !r.text && !ACCT ? `<button class="btn-ghost" style="padding:3px 8px;font-size:.72rem;margin-left:4px;" onclick="regGen(${i})" title="이 상품 문구를 AI로 생성해 상품에 고정"><i class="fa-solid fa-wand-magic-sparkles" style="color:#7c3aed;"></i> AI</button>` : ''}</td>
         <td style="font-size:.78rem;${/실패/.test(r.status) ? 'color:#dc2626;' : r.done ? 'color:#15803d;font-weight:700;' : ''}">${esc(r.status)}</td>
         <td>${r.done || reg.running ? '' : `<button class="btn-ghost btn-danger-ghost" style="padding:3px 9px;font-size:.7rem;" onclick="regDel('${r.id}')"><i class="fa-solid fa-xmark"></i></button>`}</td></tr>`; }).join('')}</tbody></table></div>`;
   const todo = reg.rows.filter(r => !r.done).length;
@@ -368,6 +375,7 @@ function regLog(msg, cls) {
    평소 화면에는 표시하지 않고 광고관리자 '만든 사람 ▾'로 골랐을 때만 그 사람 소재를 거른다 */
 function regMakerRender() {
   const box = $('reg-maker'); if (!box) return;
+  if (ACCT) { box.innerHTML = ''; return; }   // 일본몰은 올리는 사람이 한 명 — 만든 사람 없이 등록
   if (!reg.maker) { const n = (typeof AUTH === 'object' && AUTH.me && AUTH.me.name) || ''; const saved = lsGet('adc_reg_maker', null); reg.maker = (saved && MAKERS[saved] ? saved : '') || makerMine() || null; }
   box.innerHTML = `<span style="font-size:.74rem;font-weight:700;color:${reg.maker ? '#6b7280' : '#dc2626'};">만든 사람</span>` + Object.entries(MAKERS).map(([k, n]) => `<button class="filter-tab ${reg.maker === k ? 'active' : ''}" style="padding:4px 12px;" onclick="regMakerSet('${k}')">${n}</button>`).join('');
 }
@@ -384,7 +392,7 @@ async function regRun() {
   if (reg.running) return;
   const todo = reg.rows.filter(r => !r.done);
   if (!todo.length) return;
-  if (!reg.maker) { toast('만든 사람을 먼저 골라주세요 — 소재 등록 제목 오른쪽'); $('reg-maker').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+  if (!reg.maker && !ACCT) { toast('만든 사람을 먼저 골라주세요 — 소재 등록 제목 오른쪽'); $('reg-maker').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   const pin = '';   // 등록 PIN 폐지 — 로그인 계정으로 충분
   const noTag = todo.filter(r => !regRowTag(r));
   if (noTag.length) { toast(`소구점이 없는 파일 ${noTag.length}개 — ② 소구점을 고르면 적용돼요 (리포트가 소구점별로 비교하려면 필수)`); $('reg-tags').scrollIntoView({ behavior: 'smooth', block: 'center' }); regRender(); return; }
@@ -406,7 +414,7 @@ async function regRun() {
         if (!r.media) r.media = await uplUploadMedia({ kind: r.kind, file: r.file, name: r.name, _reg: r }, pin);
         r.status = '기록 저장 중'; regRender();
         const p = r.product || (r.multi ? r.cands[0] : null);
-        await uplCall({ action: 'creative_add' }, { file_name: r.fileName || r.file.name, kind: r.kind, core_name: r.core, product_no: p ? p.product_no : null, product_name: p ? p.name : null, url: r.url || null, text: r.text, media: r.media, maker: reg.maker });
+        await uplCall({ action: 'creative_add' }, { file_name: r.fileName || r.file.name, kind: r.kind, core_name: r.core, product_no: p ? p.product_no : null, product_name: p ? p.name : null, url: r.url || null, text: r.text, media: r.media, maker: ACCT ? null : reg.maker });
         r.done = true; r.status = '등록됨'; ok++; regLog(`${r.fileName || r.file.name}: 등록 완료`, 'ok'); if (p) regRecentPush(p.product_no);
       } catch (e) {
         r.status = '실패: ' + e.message; regLog(`${r.file.name}: ${e.message}`, 'err');
@@ -424,7 +432,7 @@ async function regRun() {
   // 끝나면 알림창으로 확실히 알림 (핸드폰에서도 보이게) — 사용자 요청 2026-09-11
   const failed = todo.filter(r => /실패/.test(r.status));
   alert(ok === todo.length
-    ? `소재 등록 완료 ✓\n${ok}개 등록됐어요.\n\n광고 업로드 탭에서 바로 쓸 수 있어요.`
+    ? `소재 등록 완료 ✓\n${ok}개 등록됐어요.\n\n${ACCT ? '일본 광고 계정 보관함에 올라갔어요. 일본 광고 업로드는 준비 중이에요.' : '광고 업로드 탭에서 바로 쓸 수 있어요.'}`
     : `소재 등록 ${ok}/${todo.length} 완료\n\n실패 ${failed.length}개:\n${failed.map(r => `· ${r.fileName || r.file.name}\n  ${r.status.replace(/^실패: /, '')}`).join('\n')}\n\n[등록]을 다시 누르면 실패한 것만 다시 시도해요.`);
 }
 /* 등록된 소재 목록 + 체크보드 반영 */
@@ -444,7 +452,7 @@ function regRenderList() {
   $('reg-tabs').innerHTML = [['registered', `대기 ${wait.length}`], ['ad_created', `광고 생성됨 ${made.length}`], ['all', `전체 ${all.length}`]].map(([k, l]) => `<button class="filter-tab ${reg.filter === k ? 'active' : ''}" onclick="reg.filter='${k}';regRenderList()">${l}</button>`).join('');
   const rows = reg.filter === 'all' ? all : all.filter(r => r.status === reg.filter);
   if (!rows.length) { box.innerHTML = '<div style="padding:10px;">없음</div>'; return; }
-  box.innerHTML = `<div class="table-wrap"><table><thead><tr><th class="m-hide">등록일</th><th style="text-align:left;">파일</th><th style="text-align:left;">상품</th><th>유형</th><th>문구</th><th style="text-align:left;">상태</th><th class="m-hide">등록자</th><th class="m-hide" title="올린 사람과 만든 사람이 다르면 여기서 고쳐요">만든 사람</th><th></th></tr></thead><tbody>
+  box.innerHTML = `<div class="table-wrap"><table><thead><tr><th class="m-hide">등록일</th><th style="text-align:left;">파일</th><th style="text-align:left;">상품</th><th>유형</th><th>문구</th><th style="text-align:left;">상태</th><th class="m-hide">등록자</th><th class="m-hide jp-hide" title="올린 사람과 만든 사람이 다르면 여기서 고쳐요">만든 사람</th><th></th></tr></thead><tbody>
     ${rows.slice(0, 200).map(r => `<tr>
       <td class="m-hide" style="text-align:center;font-size:.74rem;color:#6b7280;">${(r.created_at || '').slice(5, 10)}</td>
       <td style="font-size:.78rem;"><div style="display:flex;gap:8px;align-items:center;">${mediaThumbPv(mediaThumbSrc(r.media), r.kind, 40, { title: r.file_name, kind: r.kind, media: r.media })}<span>${esc(r.file_name)}</span></div></td>
@@ -453,7 +461,7 @@ function regRenderList() {
       <td style="text-align:center;"><button class="btn-ghost" style="padding:2px 8px;font-size:.7rem;" onclick="regListText('${r.id}')">${r.text && r.text.message ? '<i class="fa-solid fa-check" style="color:#15803d;"></i>' : '<i class="fa-solid fa-pen"></i>'}</button></td>
       <td style="font-size:.76rem;">${r.status === 'ad_created' ? `<span class="status-badge badge-green">광고 생성됨</span> <span style="color:#9ca3af;font-size:.68rem;">${(r.ad_created_at || '').slice(5, 10)} · ${esc(whoName(r.ad_created_by_name, r.ad_created_by))}</span>` : '<span class="status-badge badge-blue">대기</span>'}</td>
       <td class="m-hide" style="text-align:center;font-size:.72rem;color:#6b7280;">${esc(whoName(r.created_by_name, r.created_by_email))}</td>
-      <td class="m-hide" style="text-align:center;"><select class="inp" style="padding:2px 4px;font-size:.7rem;min-height:0;width:auto;" onchange="regListMaker('${r.id}',this.value)"><option value="">—</option>${Object.entries(MAKERS).map(([k, n]) => `<option value="${k}" ${r.maker === k ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
+      <td class="m-hide jp-hide" style="text-align:center;"><select class="inp" style="padding:2px 4px;font-size:.7rem;min-height:0;width:auto;" onchange="regListMaker('${r.id}',this.value)"><option value="">—</option>${Object.entries(MAKERS).map(([k, n]) => `<option value="${k}" ${r.maker === k ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
       <td>${r.status === 'registered' ? `<button class="btn-ghost btn-danger-ghost" data-act="delete" style="padding:2px 8px;font-size:.7rem;${dnrbCan('delete') ? '' : 'display:none;'}" onclick="regListDel('${r.id}')"><i class="fa-solid fa-xmark"></i></button>` : ''}</td></tr>`).join('')}
   </tbody></table></div>`;
 }

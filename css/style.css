@@ -55,6 +55,11 @@ body {
 .acct-switch button { flex: 1; border: none; background: transparent; padding: 9px 0; border-radius: 9px; font-size: .86rem; font-weight: 800; color: #6b7280; cursor: pointer; font-family: inherit; }
 .acct-switch button.on { background: #fff; color: #1e1b4b; box-shadow: 0 1px 2px rgba(17,24,39,.1); cursor: default; }
 .acct-badge { display: none; }
+body.acct-jp .jp-hide { display: none !important; }   /* 일본몰에서 숨기는 것 (체크보드·만든 사람·AI 문구) */
+.jp-only { display: none; }
+body.acct-jp .jp-only { display: block; }
+.acct-note { margin-bottom: 12px; padding: 9px 13px; border-radius: 10px; background: #fff1f2; border: 1px solid #fecdd3; color: #4b5563; font-size: .78rem; line-height: 1.55; }
+.acct-note b { color: #be123c; }
 body.acct-jp .acct-switch { background: #ffe4e6; }
 body.acct-jp .acct-switch button.on { background: #be123c; color: #fff; }
 body.acct-jp .top-header h1 .acct-badge { display: inline-block; padding: 3px 10px; border-radius: 999px; background: #be123c; color: #fff; font-size: .72rem; font-weight: 800; }
