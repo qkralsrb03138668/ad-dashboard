@@ -22,7 +22,6 @@ function renderUpload() {
 /* ② 등록된 소재(대기) 자동 채움 — 파일은 이미 Meta 보관함에 있어 전송 없이 바로 생성 */
 /* 메뉴 배지: 광고 생성 대기 중인 등록 소재 수 (관리자 화면) */
 async function uplBadgeRefresh() {
-  if (ACCT) return;   // 일본몰은 광고 업로드가 아직 없다 — 대기 숫자를 붙이지 않는다
   if (typeof admgrCfg !== 'function' || !admgrCfg() || (typeof authIsAdmin === 'function' && !authIsAdmin())) return;
   let n = 0;
   for (let i = 0; i < 50 && typeof reg === 'object' && reg.listLoading; i++) await new Promise(r => setTimeout(r, 200));   // 첫 화면이 같은 목록을 받는 중이면 기다렸다가 재사용 (2026-10-26 점검)
@@ -46,7 +45,7 @@ async function uplLoadRegistered() {
       added++;
     }
     // 문구 없는 등록 소재 → 상품 고정 문구가 있으면 채움
-    const need = upl.files.filter(f => f.creative_id && !f.text && f.product_no);
+    const need = ACCT ? [] : upl.files.filter(f => f.creative_id && !f.text && f.product_no);   // 일본: 상품 고정 문구는 한국어라 그대로 붙이지 않는다 — [문구 생성]이 번역해서 넣는다
     if (need.length) {
       try {
         const { rows: copies } = await perfApi({ action: 'copy_get', product_nos: [...new Set(need.map(f => f.product_no))].join(',') });
@@ -173,7 +172,7 @@ function uplRenderFiles() {
       <td>${f.media && f.media.type === 'ig_post' && !f.result ? `<div style="position:relative;margin-bottom:4px;"><input class="inp" value="${esc(f.product ? f.product.name : '')}" placeholder="상품 검색 — 두 글자 이상 치면 목록이 떠요" style="min-width:260px;background:#fff;font-size:.76rem;" oninput="uplIgSearch(${i}, this.value, this)" onfocus="uplIgSearch(${i}, this.value, this)" ${upl.running?'disabled':''} /><div id="upl-ig-hits-${i}" style="display:none;position:absolute;left:0;right:0;top:100%;z-index:20;background:#fff;border:1px solid #c7d2fe;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.12);max-height:220px;overflow:auto;"></div></div>` : ''}<input class="inp" value="${esc(f.name)}" style="min-width:260px;background:#fff;font-size:.8rem;" oninput="upl.files[${i}].name=this.value" ${upl.running?'disabled':''} /></td>
       <td style="text-align:center;">${upl.model && upl.model.cbo ? '<span style="color:#9ca3af;font-size:.72rem;">CBO</span>' : `<input class="inp" type="number" min="1000" step="1000" value="${f.budget || ''}" placeholder="${$('upl-budget').value || '기본'}" style="width:96px;background:#fff;font-size:.78rem;text-align:right;" oninput="upl.files[${i}].budget=Number(this.value)||null;upl.files[${i}].budgetSet=true" ${upl.running||f.result?'disabled':''} title="${!f.budgetSet && uplMarginOf(f.name) != null ? `마진 ${uplMarginOf(f.name)}천 원 → 자동 ${f.budget.toLocaleString()}원 (고치면 그 값 유지)` : '비우면 기본 일예산'}" />`}</td>
       <td style="text-align:center;">${f.media && f.media.type === 'ig_post' ? `<input class="inp" value="${esc((f.text || {}).link || '')}" placeholder="랜딩 링크 https://…" style="min-width:220px;background:#fff;font-size:.76rem;" oninput="upl.files[${i}].text.link=this.value.trim()" ${upl.running ? 'disabled' : ''} title="문구·소재는 게시물 그대로 — 버튼 링크만 입력" />` : `<button class="btn-ghost" style="padding:3px 10px;font-size:.72rem;" onclick="uplTextOpen(${i})" title="${f.creative_id && f.text ? '소재 등록 때 저장된 문구 (상품 고정본)' : ''}">${f.regen ? (uplGenCurIds().has(f.creative_id) ? '<i class="fa-solid fa-spinner fa-spin" style="color:#4f46e5;"></i> <b style="color:#4f46e5;">생성 중</b>' : `<i class="fa-regular fa-clock" style="color:#b45309;"></i> ${f.genTest ? '테스트 ' : ''}${f.text && !f.genTest ? '재생성' : '생성'} 대기`) : copyHasNote(f.text || upl.commonText) ? '<b style="color:#dc2626;"><i class="fa-solid fa-triangle-exclamation"></i> AI 안내문 섞임</b>' : f.text && f.text.style === 'test' ? '<i class="fa-solid fa-flask" style="color:#7c3aed;"></i> <b style="color:#7c3aed;">테스트 문구</b>' : f.text ? `<i class="fa-solid fa-check" style="color:#15803d;"></i> ${f.creative_id ? '저장 문구' : '기입됨'}` : upl.commonText ? '<i class="fa-solid fa-check" style="color:#6b7280;"></i> 일괄' : '<i class="fa-solid fa-pen"></i> 기입'}</button>`}</td>
-      <td style="font-size:.78rem;${/실패/.test(f.status)?'color:#dc2626;':/완료/.test(f.status)?'color:#15803d;font-weight:700;':''}">${esc(f.status)}${f.result ? ` <a href="https://adsmanager.facebook.com/adsmanager/manage/ads?act=${(upl.model&&upl.model.account||'').replace('act_','')}&selected_ad_ids=${f.result.ad_id}" target="_blank" style="font-size:.7rem;">열기</a>` : ''}</td>
+      <td style="font-size:.78rem;${/실패/.test(f.status)?'color:#dc2626;':/완료/.test(f.status)?'color:#15803d;font-weight:700;':''}">${esc(f.status)}${f.result ? ` <a href="https://adsmanager.facebook.com/adsmanager/manage/ads?act=${upl.model&&upl.model.account_id||''}&selected_ad_ids=${f.result.ad_id}" target="_blank" style="font-size:.7rem;">열기</a>` : ''}</td>
       <td>${upl.running ? '' : `<button class="btn-ghost btn-danger-ghost" style="padding:3px 9px;font-size:.7rem;" onclick="uplDelFile('${f.id}')"><i class="fa-solid fa-xmark"></i></button>`}</td>
     </tr>`).join('')}</tbody></table></div>`;
   if (upl.files.some(f => f.media && f.media.type === 'ig_post') && !admgr.productsLoading && typeof admgrLoadProducts === 'function' && (!admgr.products || Date.now() - (lsGet('adc_admgr_products2_at', 0) || 0) > 6 * 3600 * 1000)) { admgr.productsLoading = true; admgrLoadProducts().then(uplRenderFiles); }   // 상품 검색용 — 저장된 목록이 6시간 넘었으면 새로 (신상품이 안 뜨던 실사례 2026-10-18)
@@ -274,7 +273,7 @@ async function uplGenPoll() {
   const wait = upl.files.filter(f => f.creative_id && f.regen && !f.result);
   let changed = false;
   try {
-    const g = await sbCall('client-log', { action: 'state_get', key: 'gencopy_progress' });
+    const g = await sbCall('client-log', { action: 'state_get', key: 'gencopy_progress' + (ACCT ? '_' + ACCT : '') });   // 맥이 몰별로 따로 적는다
     const before = UPL_GEN.prog ? UPL_GEN.prog.results.length + UPL_GEN.prog.phase : '';
     UPL_GEN.prog = g && g.data && Array.isArray(g.data.results) ? g.data : null;   // 모양이 다르면 무시
     changed = !!UPL_GEN.prog && UPL_GEN.prog.results.length + UPL_GEN.prog.phase !== before;
@@ -311,7 +310,7 @@ function uplGenBox() {
     const n = mine.results.length, pct = Math.round(n / Math.max(1, mine.total) * 100);
     head = `<b><i class="fa-solid fa-spinner fa-spin" style="color:#4f46e5;"></i> 맥에서 문구 만드는 중 — ${n}/${mine.total} 상품 완료</b>
       <div style="height:6px;background:#e0e7ff;border-radius:99px;margin:6px 0;overflow:hidden;"><div style="height:100%;width:${pct}%;background:#4f46e5;"></div></div>
-      ${mine.cur ? `<div>지금: <b>${esc(mine.cur.name || '#' + mine.cur.no)}</b> · ${mmss(sec(mine.cur.started))} 경과 <span style="color:#9ca3af;">(보통 20~40초)</span></div>` : ''}`;
+      ${mine.cur ? `<div>지금: <b>${esc(mine.cur.name || '#' + mine.cur.no)}</b> · ${mmss(sec(mine.cur.started))} 경과 <span style="color:#9ca3af;">(${ACCT ? '국내 방식으로 만든 뒤 일본어로 번역 — 보통 1~2분' : '보통 20~40초'})</span></div>` : ''}`;
   } else if (wait.length) {
     const s = Math.floor((Date.now() - UPL_GEN.reqAt) / 1000);
     head = s < 100 ? `<b><i class="fa-regular fa-clock" style="color:#4f46e5;"></i> 맥이 요청을 받기를 기다리는 중 — ${s}초</b> <span style="color:#6b7280;">(1분 안에 시작해요 · 대기 ${wait.length}개)</span>`
@@ -391,7 +390,7 @@ async function uplTextPersist(files, t) {
       total += applied;
     } catch (e) { toast('서버 저장 실패: ' + e.message); }
   }
-  if (byNo.size) { uplRenderFiles(); reg.list = null; toast(`저장했어요 — 같은 상품 대기 소재 ${total}개와 상품 고정 문구도 함께 바꿨어요`); }
+  if (byNo.size) { uplRenderFiles(); reg.list = null; toast(ACCT ? `저장했어요 — 같은 상품 일본 대기 소재 ${total}개에도 넣었어요` : `저장했어요 — 같은 상품 대기 소재 ${total}개와 상품 고정 문구도 함께 바꿨어요`); }
 }
 
 /* ── 진단: 쓰기 토큰의 페이지 권한 + validate_only (생성 없음) ── */

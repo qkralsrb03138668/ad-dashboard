@@ -38,7 +38,8 @@ const MAX_BUDGET = 300_000, MIN_BUDGET = 1_000;
 const env = (k: string) => Deno.env.get(k) ?? "";
 const act = (a: string) => a.startsWith("act_") ? a : `act_${a}`;
 const ACCOUNT = act(env("META_AD_ACCOUNT_ID"));
-const JP_ACTIONS = ["status", "creatives_list", "aliases", "jp_products", "video_src", "video_status", "media_urls", "image", "video_start", "video_chunk", "video_finish", "creative_add", "creative_save", "creative_del"];   // 일본 계정에 열어 둔 액션 — 소재 등록까지. 아래에서 ACCOUNT를 직접 쓰는 액션(광고 생성·복사)은 여기 없다
+const JP_ACTIONS = ["status", "creatives_list", "aliases", "jp_products", "video_src", "video_status", "media_urls", "image", "video_start", "video_chunk", "video_finish", "creative_add", "creative_save", "creative_del",
+  "model", "diagnose", "validate", "verify", "create"];   // 일본 계정에 열어 둔 액션 — 소재 등록 + 광고 만들기(2026-12-08). ACCOUNT를 직접 쓰는 나머지(복사·상품 CBO·끌올·묶기)는 여기 없다
 const JP_SHOP = 4;   // 카페24 일본몰 shop_no (jp.danarobe.com)
 type Rec = Record<string, unknown>;
 
@@ -94,10 +95,10 @@ async function checkPin(pin: unknown, allowUpload = false): Promise<string | nul
 const ADSET_FIELDS = "name,campaign_id,daily_budget,lifetime_budget,targeting,optimization_goal,billing_event,bid_strategy,bid_amount,promoted_object,attribution_spec,destination_type,status,dsa_beneficiary,dsa_payor";
 async function readModel(adId: string): Promise<Rec> {
   if (!/^\d{5,25}$/.test(adId)) throw new Error("ad_id 형식 오류");
-  const key = `upload:model:v5:${adId}`;
+  const key = `upload:model:v6:${adId}`;   // v6: account_id (모델 광고가 어느 계정 것인지)
   const cached = await cacheGet(key, 5 * 60 * 1000);
   if (cached) return cached as Rec;
-  const ad = await graph(adId, { params: { fields: "id,name,adset_id,campaign_id,status,creative{id,name,object_story_spec,object_story_id,effective_object_story_id,actor_id,instagram_user_id,instagram_permalink_url,degrees_of_freedom_spec,contextual_multi_ads,url_tags,asset_feed_spec}" } });
+  const ad = await graph(adId, { params: { fields: "id,name,account_id,adset_id,campaign_id,status,creative{id,name,object_story_spec,object_story_id,effective_object_story_id,actor_id,instagram_user_id,instagram_permalink_url,degrees_of_freedom_spec,contextual_multi_ads,url_tags,asset_feed_spec}" } });
   const adset = await graph(String(ad.adset_id), { params: { fields: ADSET_FIELDS } });
   const campaign = await graph(String(ad.campaign_id), { params: { fields: "name,objective,daily_budget,lifetime_budget,status" } });
   const cre = (ad.creative ?? {}) as Rec;
@@ -121,6 +122,7 @@ async function readModel(adId: string): Promise<Rec> {
   const tg = (adset.targeting ?? {}) as Rec;
   const geo = (tg.geo_locations ?? {}) as Rec;
   const body = {
+    account_id: String(ad.account_id ?? ""),
     ad: { id: ad.id, name: ad.name, status: ad.status },
     adset: { id: ad.adset_id, ...adset },
     campaign: { id: ad.campaign_id, ...campaign },
@@ -142,7 +144,7 @@ async function readModel(adId: string): Promise<Rec> {
 
 // ── 광고세트 복제 (예산·이름·상태만 새로) ──
 const VALIDATE = { execution_options: JSON.stringify(["validate_only"]) };
-async function createAdset(model: Rec, name: string, budget: number, status: string, validate = false): Promise<string> {
+async function createAdset(model: Rec, name: string, budget: number, status: string, validate = false, acc = ACCOUNT): Promise<string> {
   const src = model.adset as Rec;
   const p: Record<string, string> = { name, campaign_id: String(src.campaign_id), status, ...(validate ? VALIDATE : {}) };
   if (!model.cbo) p.daily_budget = String(budget);
@@ -157,11 +159,11 @@ async function createAdset(model: Rec, name: string, budget: number, status: str
   for (const k of ["promoted_object", "attribution_spec"]) {
     if (src[k] !== undefined && src[k] !== null) p[k] = JSON.stringify(src[k]);
   }
-  const r = await graph(`${ACCOUNT}/adsets`, { method: "POST", params: p });
+  const r = await graph(`${acc}/adsets`, { method: "POST", params: p });
   return String(r.id);
 }
 
-async function createCreative(model: Rec, name: string, media: Rec, text: Rec, validate = false): Promise<string> {
+async function createCreative(model: Rec, name: string, media: Rec, text: Rec, validate = false, acc = ACCOUNT): Promise<string> {
   const cre = model.creative as Rec;
   const cta = { type: String(text.cta || "LEARN_MORE"), value: { link: String(text.link) } };
   if (media.type === "ig_post") {   // 기존 인스타 게시물 그대로 (2026-10-18 사용자 요청) — 문구·소재는 게시물, 버튼 링크만 우리가 지정
@@ -169,7 +171,7 @@ async function createCreative(model: Rec, name: string, media: Rec, text: Rec, v
     const p: Record<string, string> = { name, object_id: String(cre.page_id), instagram_user_id: String(cre.instagram_user_id), source_instagram_media_id: String(media.media_id),
       call_to_action: JSON.stringify(cta), contextual_multi_ads: JSON.stringify(cre.contextual_multi_ads ?? { enroll_status: "OPT_OUT" }), ...(validate ? VALIDATE : {}) };
     if (cre.url_tags) p.url_tags = String(cre.url_tags);
-    const r = await graph(`${ACCOUNT}/adcreatives`, { method: "POST", params: p });
+    const r = await graph(`${acc}/adcreatives`, { method: "POST", params: p });
     return String(r.id);
   }
   const oss: Rec = { page_id: cre.page_id };
@@ -191,7 +193,7 @@ async function createCreative(model: Rec, name: string, media: Rec, text: Rec, v
   if (cre.url_tags) p.url_tags = String(cre.url_tags);
   // '여러 광고주의 광고' — 광고 단위 설정. 안 보내면 Meta가 기본 ON으로 만들므로(실측) 모델 값을 명시, 모델에 없으면 OFF
   p.contextual_multi_ads = JSON.stringify(cre.contextual_multi_ads ?? { enroll_status: "OPT_OUT" });
-  const r = await graph(`${ACCOUNT}/adcreatives`, { method: "POST", params: p });
+  const r = await graph(`${acc}/adcreatives`, { method: "POST", params: p });
   return String(r.id);
 }
 
@@ -209,10 +211,17 @@ async function handle(req: Request): Promise<Response> {
   try {
     if (!env("DASH_KEY")) return json({ error: "DASH_KEY 미설정" }, 403);
     const acct = url.searchParams.get("acct") === "jp" ? "jp" : "";
-    if (acct && !JP_ACTIONS.includes(action)) return json({ error: "일본 계정은 아직 소재 등록까지만 돼요 (이 기능은 국내 계정만)" }, 400);
+    if (acct && !JP_ACTIONS.includes(action)) return json({ error: "일본 계정은 아직 소재 등록·광고 만들기까지만 돼요 (이 기능은 국내 계정만)" }, 400);
     if (acct && !env("META_AD_ACCOUNT_ID_JP")) return json({ error: "일본 광고 계정이 아직 연결되지 않았어요 (META_AD_ACCOUNT_ID_JP)" }, 400);
     const A = acct ? act(env("META_AD_ACCOUNT_ID_JP")) : ACCOUNT;   // 보관함(이미지·영상)이 올라갈 계정
     const mallQ = `&mall=eq.${acct}`;   // creatives 행은 몰별로 따로 (0025)
+    /* 모델 광고는 지금 고른 계정의 것이어야 한다 — 일본 화면에서 국내 모델을 본떠 국내에 광고가 생기는 일(또는 그 반대)을 막는 문. 돈이 나가는 create 앞에서 반드시 지난다 */
+    const modelOf = async (adId: string) => {
+      const m = await readModel(adId);
+      const mid = String(m.account_id ?? "");
+      if (mid ? act(mid) !== A : !!acct) throw Object.assign(new Error(`이 모델 광고는 ${acct ? "일본" : "국내"} 계정의 광고가 아니에요 — ${acct ? "일본" : "국내"} 계정의 광고를 모델로 골라 주세요`), { permanent: true });
+      return m;
+    };
     // 미디어 업로드·조회는 마케터도, 광고 생성(create)·검증은 관리자만
     const me = await getAuth(req); if (!me) return json({ error: "로그인이 필요합니다" }, 401);
     if (me.perms) {   // SSO 사용자: 워크스페이스 세부 권한. 미디어 업로드(image/video_*)는 소재 등록에도 필요하므로 creative 권한으로도 허용
@@ -223,7 +232,7 @@ async function handle(req: Request): Promise<Response> {
     } else if (["create", "validate", "diagnose", "verify", "ad_copy", "campaign_copy", "adset_repost", "ad_recreate", "product_merge", "adset_rename", "marker_sync"].includes(action) && me.role !== "admin") return json({ error: "권한이 없습니다 (관리자만)" }, 403);
 
     if (action === "status") return json({ token_set: !!env("META_WRITE_TOKEN"), pin_set: !!env("WRITE_PIN"), account: A });
-    if (action === "model") return json(await readModel(url.searchParams.get("ad_id") ?? ""));
+    if (action === "model") return json(await modelOf(url.searchParams.get("ad_id") ?? ""));
     if (action === "diagnose") {   // 쓰기 토큰이 페이지·인스타에 접근되는지 (크리에이티브 생성 전제조건)
       const adId = url.searchParams.get("ad_id") ?? "";
       const out: Rec = {};
@@ -231,7 +240,7 @@ async function handle(req: Request): Promise<Response> {
       try { const r = await graph("me", { params: { fields: "id,name" } }); out.me = r; } catch (e) { out.me = String((e as Error).message); }
       try { out.app = await graph("app", { params: { fields: "id,name" } }); } catch (e) { out.app = String((e as Error).message); }   // 토큰을 발급한 앱 — 개발 모드면 크리에이티브 생성 거부
       if (adId) {
-        const model = await readModel(adId); const cre = model.creative as Rec;
+        const model = await modelOf(adId); const cre = model.creative as Rec;
         try { out.page = await graph(String(cre.page_id), { params: { fields: "id,name" } }); } catch (e) { out.page = String((e as Error).message); }
         try { const r = await graph("me/accounts", { params: { fields: "id,name,tasks", limit: "100" } }); out.pages_assigned = (r.data ?? []) as Rec[]; } catch (e) { out.pages_assigned = String((e as Error).message); }
         if (cre.instagram_user_id) { try { out.instagram = await graph(String(cre.instagram_user_id), { params: { fields: "id,username" } }); } catch (e) { out.instagram = String((e as Error).message); } }
@@ -239,16 +248,16 @@ async function handle(req: Request): Promise<Response> {
       return json(out);
     }
     if (action === "validate") {
-      const model = await readModel(url.searchParams.get("ad_id") ?? "");
+      const model = await modelOf(url.searchParams.get("ad_id") ?? "");
       const media = model.media as Rec | null;
       const out: Rec = {};
       const s = model.summary as Rec;
-      try { await createAdset(model, "validate_only", Number(s.daily_budget) || MIN_BUDGET, "PAUSED", true); out.adset = "ok"; } catch (e) { out.adset = String((e as Error).message); }
+      try { await createAdset(model, "validate_only", Number(s.daily_budget) || MIN_BUDGET, "PAUSED", true, A); out.adset = "ok"; } catch (e) { out.adset = String((e as Error).message); }
       // 인스타 게시물 광고가 모델이면 복사할 미디어·문구가 없다 — 실제 생성은 우리 파일·문구로 하니 크리에이티브 검증은 건너뛴다 (2026-09-28)
       if (!media) out.creative = "skip";
-      else try { await createCreative(model, "validate_only", media, model.text as Rec, true); out.creative = "ok"; } catch (e) { out.creative = String((e as Error).message); }
+      else try { await createCreative(model, "validate_only", media, model.text as Rec, true, A); out.creative = "ok"; } catch (e) { out.creative = String((e as Error).message); }
       try {
-        await graph(`${ACCOUNT}/ads`, { method: "POST", params: { name: "validate_only", adset_id: String((model.adset as Rec).id), creative: JSON.stringify({ creative_id: (model.creative as Rec).id }), status: "PAUSED", ...VALIDATE } });
+        await graph(`${A}/ads`, { method: "POST", params: { name: "validate_only", adset_id: String((model.adset as Rec).id), creative: JSON.stringify({ creative_id: (model.creative as Rec).id }), status: "PAUSED", ...VALIDATE } });
         out.ad = "ok";
       } catch (e) { out.ad = String((e as Error).message); }
       return json(out);
@@ -735,7 +744,7 @@ async function handle(req: Request): Promise<Response> {
     }
 
     if (action === "create") {
-      const model = await readModel(String(body.model_ad_id ?? ""));
+      const model = await modelOf(String(body.model_ad_id ?? ""));
       const name = String(body.name ?? "").normalize("NFC").trim().slice(0, 200);   // 맥 파일명 자모 분리(NFD) → 정상 한글. 소재 등록 경로에서 깨진 채 들어오던 것 차단 (2026-09-15)
       const budget = Math.round(Number(body.budget ?? 0));
       const status = body.status === "ACTIVE" ? "ACTIVE" : "PAUSED";
@@ -753,7 +762,7 @@ async function handle(req: Request): Promise<Response> {
          등록 소재가 이미 광고로 만들어졌으면 새로 만들지 않고 그때 결과를 돌려준다 */
       const cid0 = String(body.creative_id ?? "");
       if (/^[0-9a-f-]{36}$/.test(cid0)) {
-        const r = await dbRest(`creatives?id=eq.${cid0}&select=status,ad_id,adset_id`);
+        const r = await dbRest(`creatives?id=eq.${cid0}${acct ? mallQ : ""}&select=status,ad_id,adset_id`);
         const row = r.ok ? ((await r.json()) as Rec[])[0] : null;
         if (row?.status === "ad_created" && row.ad_id) return json({ adset_id: row.adset_id, creative_id: null, ad_id: row.ad_id, already: true });
       }
@@ -768,13 +777,14 @@ async function handle(req: Request): Promise<Response> {
           if (fresh) media.thumbnail_url = fresh;
         } catch { /* 저장된 URL로 진행 */ }
       }
-      const adset_id = await createAdset(model, name, budget, status);
-      const creative_id = await createCreative(model, name, media, text);
+      if (acct && media.type === "ig_post") return json({ error: "일본 계정은 아직 인스타 게시물로 광고를 만들 수 없어요" }, 400);
+      const adset_id = await createAdset(model, name, budget, status, false, A);
+      const creative_id = await createCreative(model, name, media, text, false, A);
       // 광고는 항상 활성 — 일시중지 모드는 세트만 멈춤(세트가 꺼져 있으면 지출 없음). 사용자가 세트만 켜면 바로 게재.
-      const ad = await graph(`${ACCOUNT}/ads`, { method: "POST", params: { name, adset_id, creative: JSON.stringify({ creative_id }), status: "ACTIVE" } });
+      const ad = await graph(`${A}/ads`, { method: "POST", params: { name, adset_id, creative: JSON.stringify({ creative_id }), status: "ACTIVE" } });
       const cid = String(body.creative_id ?? "");
       if (/^[0-9a-f-]{36}$/.test(cid)) {   // 등록된 소재로 만든 경우 → 기록 갱신 (체크보드 '진행중' 근거)
-        await dbRest(`creatives?id=eq.${cid}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
+        await dbRest(`creatives?id=eq.${cid}${acct ? mallQ : ""}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
           body: JSON.stringify({ status: "ad_created", ad_id: ad.id, adset_id, ad_created_at: new Date().toISOString(), ad_created_by: me.email, ad_created_by_name: me.name || null, model_ad_id: String(body.model_ad_id ?? ""), text }) }).catch(() => {});
       }
       return json({ adset_id, creative_id, ad_id: ad.id, note_stripped });

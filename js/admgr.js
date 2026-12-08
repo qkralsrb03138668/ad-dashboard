@@ -72,7 +72,7 @@ async function sbCall(fn, params, payload, _retried) {
       if (payload !== undefined && !sbCall.jpUp) await sbCall('meta-upload', { action: 'status' });   // 쓰기 전에 서버가 일본 계정을 아는지 먼저 확인 — 배포 전 서버는 acct를 무시하고 국내 보관함에 올려 버린다
       params = { ...params, acct: ACCT };
     }
-    else if (fn.startsWith('meta-') || (payload !== undefined && fn !== 'auth-admin')) throw new Error('일본 계정은 아직 보기·소재 등록까지만 돼요 — 이 기능은 국내 계정에서 써 주세요');
+    else if (fn.startsWith('meta-') || (payload !== undefined && fn !== 'auth-admin')) throw new Error('일본 계정에는 아직 이 기능이 없어요 — 국내 계정에서 써 주세요');
   }
   const url = cfg.SUPABASE_URL + '/functions/v1/' + fn + '?' + new URLSearchParams(params);
   const headers = metaHeaders(cfg);
@@ -131,7 +131,7 @@ async function sbCall(fn, params, payload, _retried) {
 }
 const SB_HTTP_MSG = { 401: '로그인이 필요해요 (세션 만료 — 새로고침 후 다시 로그인)', 403: '권한이 없어요 (관리자만)', 413: '보내는 데이터가 너무 커요 (서버 한도 초과)', 429: '요청이 너무 잦아요 — 잠시 후 다시 시도' };
 const ACCT_READ = ['hierarchy', 'usage', 'creatives', 'preview', 'adstats', 'adcopy', 'targeting', 'hourlystats', 'mycre'];   // 일본 계정에서 부르는 Meta 읽기 (서버 JP_ACTIONS 안)
-const ACCT_UP = ['status', 'creatives_list', 'aliases', 'jp_products', 'video_src', 'video_status', 'media_urls', 'image', 'video_start', 'video_chunk', 'video_finish', 'creative_add', 'creative_save', 'creative_del'];   // 일본 계정에서 부르는 소재 등록 (서버 meta-upload JP_ACTIONS와 같은 목록)
+const ACCT_UP = ['status', 'creatives_list', 'aliases', 'jp_products', 'video_src', 'video_status', 'media_urls', 'image', 'video_start', 'video_chunk', 'video_finish', 'creative_add', 'creative_save', 'creative_del', 'model', 'diagnose', 'validate', 'verify', 'create'];   // 일본 계정에서 부르는 소재 등록·광고 만들기 (서버 meta-upload JP_ACTIONS와 같은 목록)
 function metaGet(params) { return sbCall('meta-ads', params); }
 function metaPost(params, payload) { return sbCall('meta-ads', params, payload); }
 /* meta-budget 함수 (예산 쓰기) — 읽기 함수와 분리된 별도 엔드포인트 */

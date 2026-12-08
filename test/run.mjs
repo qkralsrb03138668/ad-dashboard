@@ -1156,7 +1156,7 @@ await (async () => {
     ctx.fetch = async () => ({ ok: true, status: 200, text: async () => '{"error":"not_connected","message":"일본 광고 계정이 아직 연결 전이에요","acct":"jp"}' });
     await rejects(() => sbCall('meta-ads', { action: 'hierarchy' }), /아직 연결 전/);
     /* 소재 등록(12/8): 일본 보관함·일본 등록 목록. 쓰기는 서버가 일본 계정을 안다고 답한 뒤에만 나간다 */
-    assert.equal(g('dnrbCan')('creative'), true); assert.equal(g('dnrbCan')('upload'), false);
+    assert.equal(g('dnrbCan')('creative'), true); assert.equal(g('dnrbCan')('upload'), true); assert.equal(g('dnrbCan')('toggle'), false);
     const sent = []; let stamp = false;
     ctx.fetch = async (url, init) => { sent.push(((init && init.method) || 'GET') + ' ' + String(url).split('?')[1]); return { ok: true, status: 200, text: async () => stamp ? '{"rows":[],"acct":"jp"}' : '{"rows":[]}' }; };
     await rejects(() => sbCall('meta-upload', { action: 'creative_add' }, { file_name: 'a.jpg' }), /아직 연결 전/);   // 배포 전 서버: 쓰기 전에 확인(status)만 나가고 멈춤
@@ -1164,11 +1164,12 @@ await (async () => {
     stamp = true; sent.length = 0;
     await sbCall('meta-upload', { action: 'creatives_list', status: 'all' }); await sbCall('meta-upload', { action: 'creative_add' }, { file_name: 'a.jpg' });
     assert.deepEqual(sent, ['GET action=creatives_list&status=all&acct=jp', 'POST action=creative_add&acct=jp']);
-    await rejects(() => sbCall('meta-upload', { action: 'create' }, { name: 'x' }), /국내 계정에서/);   // 광고 만들기는 여전히 막힘
-    assert.equal(sent.length, 2);
+    await sbCall('meta-upload', { action: 'create' }, { name: 'x' }); assert.equal(sent[2], 'POST action=create&acct=jp');   // 광고 만들기(12/8)
+    await rejects(() => sbCall('meta-upload', { action: 'ad_copy' }, { ads: [] }), /국내 계정에서/);   // 복사·끌올은 여전히 막힘
+    assert.equal(sent.length, 3);
   } finally { setAcct(''); delete store['jp:adc_admgr_draft']; delete sbCall.jpUp; }
   assert.equal(g('dnrbCan')('budget'), true);
-  n++; console.log('  ✓ 계정 전환(12/8): 저장 키 분리 · 일본은 Meta 읽기·소재 등록만 acct=jp로 · 예산/광고 만들기/그 밖의 쓰기 차단 · 배포 전 서버엔 쓰기를 안 보냄');
+  n++; console.log('  ✓ 계정 전환(12/8): 저장 키 분리 · 일본은 Meta 읽기·소재 등록·광고 만들기만 acct=jp로 · 예산/복사/그 밖의 쓰기 차단 · 배포 전 서버엔 쓰기를 안 보냄');
 })();
 
 console.log(`\n모두 통과 (${n}개)`);

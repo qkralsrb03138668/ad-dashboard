@@ -125,7 +125,7 @@ function authApplyRole() {
 /* 세부 권한(2탄, 2026-09-11): SSO 세션의 perms.menus(= data-menu 값)·perms.actions(toggle/budget/upload/creative/delete).
    화면 숨김은 편의, 진짜 잠금은 서버(util canAct). SSO가 아니면 null = 기존 role 규칙 */
 function dnrbPerms() { const s = dnrbSession(); return s && s.perms ? s.perms : null; }
-function dnrbCan(action) { if (ACCT && action !== 'creative' && action !== 'delete') return false;   // 일본 계정 = 소재 등록·삭제만 (예산·켜기/끄기·광고 만들기·복사 버튼이 전부 이 함수를 지난다)
+function dnrbCan(action) { if (ACCT && !['creative', 'delete', 'upload'].includes(action)) return false;   // 일본 계정 = 소재 등록·삭제·광고 만들기만 (예산·켜기/끄기 버튼이 전부 이 함수를 지난다. 복사·끌올은 화면에서 따로 숨기고 서버도 막는다)
   const p = dnrbPerms(); return !p || (p.actions || []).includes(action); }
 function dnrbApplyPerms() {
   const p = dnrbPerms(); if (!p) return;

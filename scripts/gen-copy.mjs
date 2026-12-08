@@ -3,6 +3,9 @@
 //   node scripts/gen-copy.mjs --dry 2450 → 상품 2450 문구를 화면에만 출력 (저장 안 함)
 //   node scripts/gen-copy.mjs --flagged  → 대시보드에서 '문구 생성/다시 생성' 요청(regen)한 소재만. 이 맥의 launchd가 1분마다 부른다 (2026-11-11).
 //                                          실패하면 요청을 풀어 무한 재시도를 막는다 — 화면은 '요청 풀림 + 문구 없음'을 실패로 알린다
+//   일본몰(2026-12-08): 상품번호 없이 돌리면 국내 → 일본 순서로 둘 다 본다. 일본 대기 소재는 국내 방식 문구(저장본이 있으면 그것, 없으면 새로 만들어 상품에 고정)를
+//                                          일본어로 옮겨 그 소재에만 넣는다. 같은 상품을 이미 옮겨 둔 일본 소재가 있으면 그 문구를 다시 쓴다
+//   node scripts/gen-copy.mjs --dry --jp 1811 → 상품 1811의 국내 문구와 일본어 번역을 화면에만 출력
 // 인증: 이 폴더의 config.js(SUPABASE_URL·anon key·DASH_KEY). 지시문: supabase/functions/cafe24-perf/ad-copy-prompt.ts (서버와 동일)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -83,6 +86,29 @@ async function detailText(pageUrl) {
   } catch { return ''; }
   finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
+/* 일본어로 옮기기 (2026-12-08 사용자 지정: 국내 방식으로 만든 뒤 일본어로 번역해 넣는다) — 검증: 가나가 있고 한글이 없고 길이가 원문과 비슷할 것 */
+const jpUrl = no => `https://jp.danarobe.com/product/detail.html?product_no=${no}`;
+const JA_SYSTEM = `너는 한국 여성 의류 쇼핑몰(다나로브)의 광고 문구를 일본 고객용 일본어로 옮기는 카피라이터다.
+- 직역하지 말고 일본 30~40대 여성이 읽기에 자연스러운 말로 옮긴다. 쇼핑몰 운영자가 직접 입어 보고 권하는 말투(です・ます체, 부드럽고 친근하게)를 유지한다. 느낌표·이모지를 더 넣지 않는다.
+- 줄 나눔·빈 줄·문단 순서는 원문 그대로 둔다 (한 줄에 짧은 한 구절). 원문에 있는 이모지·기호는 그대로 둔다.
+- 사이즈·치수·키·몸무게 숫자는 그대로 둔다. 55·66·77·88은 「77サイズ」처럼 숫자를 유지하고 일본 사이즈로 바꾸지 않는다 (일본몰도 같은 표기를 쓴다).
+- 상품명·컬러명은 일본몰 상품 페이지의 표기를 따른다. 페이지가 열리지 않으면 자연스럽게 옮긴다.
+- 원화 가격, 한국 안에서만 해당하는 배송·당일 출발·무료배송·적립금·쿠폰 이야기는 그 줄만 뺀다 (일본몰 조건과 다를 수 있다).
+- 원문에 없는 효능·수치·후기를 지어내지 않는다.
+- 출력은 일본어 문구 본문만. 설명·머리말·따옴표·한국어·원문은 한 줄도 넣지 않는다.`;
+const badJa = (t, ko) => !/[\u3040-\u30ff]/.test(t) ? '일본어가 아님' : /[\uac00-\ud7a3]/.test(t) ? '한글이 남아 있음' : t.length < ko.length * 0.4 ? '원문보다 너무 짧음' : t.length > ko.length * 3 ? '원문보다 너무 김' : '';
+async function translateJa(ko, url, ui) {
+  const ask = async (extra) => (await runCopy(`아래 한국어 광고 문구를 일본어로 옮겨줘. 상품명·컬러명 표기는 일본몰 상품 페이지(${url})를 WebFetch로 열어 확인해. 쓸 수 있는 도구는 WebFetch 하나뿐이고, 열리지 않으면 그냥 옮겨.${extra}\n\n[한국어 문구]\n${ko}`,
+    ['--restricted', '--tools', 'WebFetch', '--allowedTools', 'WebFetch', '--strict-mcp-config', '--append-system-prompt', JA_SYSTEM], { onTick: ui && ui.onTick })).replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  let text = await ask(''), why = badJa(text, ko);
+  if (why) {   // 한 번만 다시 — 그래도 안 되면 저장하지 않고 실패로 보고
+    if (ui) ui.note = ` (번역 재시도: ${why})`;
+    text = await ask(`\n\n[주의] 직전 출력이 규칙을 어겼다(${why}). 일본어 문구 본문만 다시 써라.`);
+    why = badJa(text, ko);
+    if (why) throw new Error('일본어 번역 검증 실패 — ' + why + '\n' + text.slice(0, 200));
+  }
+  return text;
+}
 const dry = process.argv.includes('--dry'), flagged = process.argv.includes('--flagged'), testArg = process.argv.includes('--test');
 /* '테스트' 요청 — 화면이 공유 상태 gencopy_style {ids:{소재id:'test'}}에 적고 regen을 켠다. 테스트 문구는 그 소재에만 넣고 상품 고정 문구는 건드리지 않는다 */
 async function styleClear(ids) {
@@ -96,31 +122,38 @@ async function styleClear(ids) {
   }
 }
 const only = process.argv.filter(a => /^\d+$/.test(a)).map(Number);
+async function main(mall) {   // mall: '' = 국내 · 'jp' = 일본 (등록 목록·진행 상황 키가 몰별)
+const jp = mall === 'jp', tag = jp ? '[일본] ' : '';
+const up = (params, body) => api('meta-upload', mall ? { ...params, acct: mall } : params, body);
 let targets;   // [{product_no, product_name, creatives:[...]}]
 if (only.length) {   // 지정 상품은 저장본이 있어도 다시 생성(덮어씀) + 그 상품의 대기 소재 문구도 갱신
-  const { rows } = await api('meta-upload', { action: 'creatives_list', status: 'registered', limit: 500 });
+  const { rows } = await up({ action: 'creatives_list', status: 'registered', limit: 500 });
   targets = only.map(no => ({ product_no: no, product_name: (rows.find(r => r.product_no === no) || {}).product_name || '', creatives: rows.filter(r => r.product_no === no), style: testArg ? 'test' : '' }));   // --dry --test 2549 = 테스트 문구 미리보기
 }
 else {
-  const { rows } = await api('meta-upload', { action: 'creatives_list', status: 'registered', limit: 500 });
+  const { rows } = await up({ action: 'creatives_list', status: 'registered', limit: 500 });
   const styleIds = ((await api('client-log', { action: 'state_get', key: 'gencopy_style' }).catch(() => ({}))).data || {}).ids || {};
-  const testRows = rows.filter(r => r.product_no && r.regen && styleIds[r.id] === 'test');
-  const regen = rows.filter(r => r.product_no && r.regen && styleIds[r.id] !== 'test');   // 대시보드에서 '문구 다시 생성' 표시한 소재 → 저장본 있어도 새로
+  const testRows = jp ? [] : rows.filter(r => r.product_no && r.regen && styleIds[r.id] === 'test');   // 테스트 문구는 국내만
+  const regen = rows.filter(r => r.product_no && r.regen && (jp || styleIds[r.id] !== 'test'));   // 대시보드에서 '문구 다시 생성' 표시한 소재 → 저장본 있어도 새로
   const need = flagged ? [] : rows.filter(r => r.product_no && !r.regen && !(r.text && r.text.message));
   const byNo = new Map();
   const put = (r, force) => { if (!byNo.has(r.product_no)) byNo.set(r.product_no, { product_no: r.product_no, product_name: r.product_name, creatives: [], force: false }); const t = byNo.get(r.product_no); t.creatives.push(r); if (force) t.force = true; };
   for (const r of regen) put(r, true);
   for (const r of need) put(r, false);
-  for (const t of byNo.values()) if (t.force) {   // 다시 생성하는 상품은 그 상품의 대기 소재 전부에 새 문구를 넣는다 (소재끼리 다른 문구가 되지 않게)
+  if (!jp) for (const t of byNo.values()) if (t.force) {   // 다시 생성하는 상품은 그 상품의 대기 소재 전부에 새 문구를 넣는다 (소재끼리 다른 문구가 되지 않게)
     for (const r of rows) if (r.product_no === t.product_no && !t.creatives.some(x => x.id === r.id) && !(r.text && r.text.style === 'test') && styleIds[r.id] !== 'test') t.creatives.push(r);   // 테스트 문구 소재는 그대로
   }
   if (regen.length) console.log(`↻ 다시 생성 표시된 소재 ${regen.length}개 (상품 ${new Set(regen.map(r => r.product_no)).size}개)`);
-  const plain = [...byNo.values()].filter(t => !t.force);
+  const plain = jp ? [] : [...byNo.values()].filter(t => !t.force);   // 일본은 저장본(한국어)을 그대로 채우지 않는다 — 아래에서 번역
+  if (jp && byNo.size) {   // 같은 상품을 이미 옮겨 둔 일본 소재가 있으면 그 문구를 다시 쓴다 (소재끼리 문구가 갈리지 않게)
+    const all = (await up({ action: 'creatives_list', status: 'all', limit: 500 })).rows;
+    for (const t of byNo.values()) { const prev = all.find(r => r.product_no === t.product_no && r.text && r.text.message && !t.creatives.some(c => c.id === r.id)); if (prev) t.ja = prev.text.message; }
+  }
   if (plain.length) {
     const { rows: copies } = await api('cafe24-perf', { action: 'copy_get', product_nos: plain.map(t => t.product_no).join(',') });
     for (const c of copies) {   // 저장본이 이미 있으면 생성 없이 소재에 채우기만 (다시 생성 표시가 없는 경우)
       const t = byNo.get(c.product_no); if (!t || t.force) continue;
-      for (const cr of t.creatives) await api('meta-upload', { action: 'creative_save' }, { id: cr.id, text: { ...c.text, link: cr.url || '' } });
+      for (const cr of t.creatives) await up({ action: 'creative_save' }, { id: cr.id, text: { ...c.text, link: cr.url || '' } });
       console.log(`↺ ${t.product_name} — 저장된 문구를 소재 ${t.creatives.length}개에 채움`);
       byNo.delete(c.product_no);
     }
@@ -129,9 +162,13 @@ else {
   if (testRows.length) console.log(`🧪 테스트 문구 요청 ${testRows.length}개 (상품 ${tests.size}개)`);
   targets = [...byNo.values(), ...tests.values()];
 }
-if (!targets.length) { if (!flagged) console.log('✅ 문구가 필요한 대기 소재가 없어요'); process.exit(0); }   // 자동 실행은 할 일 없으면 조용히
+if (!targets.length) { if (!flagged) console.log(`✅ ${tag}문구가 필요한 대기 소재가 없어요`); return; }   // 자동 실행은 할 일 없으면 조용히
+if (jp) {   // 국내 방식 문구(상품 고정본)가 이미 있으면 그걸 옮긴다 — 일본 요청이 국내 고정 문구를 새로 덮어쓰지 않게
+  const { rows: copies } = await api('cafe24-perf', { action: 'copy_get', product_nos: targets.map(t => t.product_no).join(',') });
+  for (const c of copies) { const t = targets.find(x => x.product_no === c.product_no); if (t && c.text && c.text.message) t.ko = c.text.message; }
+}
 if (flagged) console.log(`\n── ${new Date().toLocaleString('ko-KR')} 자동 실행`);
-console.log(`▶ 생성할 상품 ${targets.length}개 · 모델 ${claudeModel(COPY_MODELS)}${dry ? ' (--dry: 저장 안 함)' : ''}`);
+console.log(`▶ ${tag}생성할 상품 ${targets.length}개 · 모델 ${claudeModel(COPY_MODELS)}${dry ? ' (--dry: 저장 안 함)' : ''}`);
 console.log(`  상품 1개에 보통 20~40초 걸려요 — 옆의 시간이 올라가고 있으면 정상 진행 중이니 창을 닫지 마세요`);
 const mmss = s => `${Math.floor(s / 60)}분 ${String(s % 60).padStart(2, '0')}초`;
 let ok = 0; const failed = [];
@@ -139,39 +176,48 @@ let ok = 0; const failed = [];
 const prog = { run_at: new Date().toISOString(), phase: 'running', total: targets.length, cur: null, results: [] };
 async function progSave() {
   if (dry) return;
-  try { const g = await api('client-log', { action: 'state_get', key: 'gencopy_progress' }); await api('client-log', { action: 'state_set' }, { key: 'gencopy_progress', base: g.ver ?? null, data: prog }); } catch { /* 표시용 */ }
+  const key = 'gencopy_progress' + (mall ? '_' + mall : '');
+  try { const g = await api('client-log', { action: 'state_get', key }); await api('client-log', { action: 'state_set' }, { key, base: g.ver ?? null, data: prog }); } catch { /* 표시용 */ }
 }
 await progSave();
 for (const t of targets) {
   prog.cur = { no: t.product_no, name: t.product_name || '', started: new Date().toISOString(), ids: t.creatives.map(c => c.id) }; await progSave();
   try {
-    const f = await api('cafe24-perf', { action: 'copy_facts', product_no: t.product_no });
-    const label = `… #${t.product_no} ${t.product_name || ''} 생성 중`;
+    const label = `… ${tag}#${t.product_no} ${t.product_name || ''} ${jp && (t.ja || t.ko) ? '일본어로 옮기는 중' : '생성 중'}`;
     const ui = { note: '', onTick: null };
     ui.onTick = process.stdout.isTTY ? s => process.stdout.write(`\r\x1b[2K${label}${ui.note} ${mmss(s)}`) : null;   // 터미널이면 같은 줄에 경과 시간 갱신 (로그 파일엔 안 찍음)
     process.stdout.write(label);
-    const seen = await detailText(f.url);   // 상세 이미지 속 글 → 근거에 추가
     const test = t.style === 'test';
-    const revs = test ? await shopReviews(t.product_no) : [];   // 테스트 문구는 쇼핑몰 후기도 근거로 (자동 문장 뺀 것)
-    let facts = seen ? `${f.facts}\n\n[상세 이미지 속 글 — 맥 글자 인식이라 오타·순서 섞임이 있을 수 있음. 운영자 코멘트·소재·사이즈표·모델 정보·후기 캡처가 섞여 있다. 후기 캡처 내용은 출처를 말하지 말고 직접 느낀 것처럼. 정보가 많아도 다 넣지 말고 고객이 가장 망설일 점 위주로 2~3개만 골라 — 총 18~24줄 규칙은 그대로]\n${seen}` : f.facts;
-    if (revs.length) facts += `\n\n[쇼핑몰 후기 — 최근 ${revs.length}개, 자동 문장 제외. 여러 번 나온 말이 부르기·해결의 재료. 출처는 말하지 말 것]\n${revs.map(r => '- ' + r).join('\n')}`;
-    if (!ui.onTick) process.stdout.write(`${test ? ' [테스트]' : ''}${seen ? ` (상세 이미지 글 ${seen.length}자)` : ' (상세 이미지 글 없음)'}${test ? ` (후기 ${revs.length}개)` : ''}`);
-    const message = await generate(facts, f.url, ui, test);
-    console.log(` — ${message.length}자`);
-    if (dry) { console.log('\n' + message + '\n'); ok++; continue; }   // 화면 출력까지가 성공
+    let message, ko = jp ? t.ko || '' : '', made = false, f = null;
+    if (!(jp && (t.ja || ko))) {   // 국내 방식으로 생성 (일본은 옮길 국내 문구가 없을 때만)
+      f = await api('cafe24-perf', { action: 'copy_facts', product_no: t.product_no });
+      const seen = await detailText(f.url);   // 상세 이미지 속 글 → 근거에 추가
+      const revs = test ? await shopReviews(t.product_no) : [];   // 테스트 문구는 쇼핑몰 후기도 근거로 (자동 문장 뺀 것)
+      let facts = seen ? `${f.facts}\n\n[상세 이미지 속 글 — 맥 글자 인식이라 오타·순서 섞임이 있을 수 있음. 운영자 코멘트·소재·사이즈표·모델 정보·후기 캡처가 섞여 있다. 후기 캡처 내용은 출처를 말하지 말고 직접 느낀 것처럼. 정보가 많아도 다 넣지 말고 고객이 가장 망설일 점 위주로 2~3개만 골라 — 총 18~24줄 규칙은 그대로]\n${seen}` : f.facts;
+      if (revs.length) facts += `\n\n[쇼핑몰 후기 — 최근 ${revs.length}개, 자동 문장 제외. 여러 번 나온 말이 부르기·해결의 재료. 출처는 말하지 말 것]\n${revs.map(r => '- ' + r).join('\n')}`;
+      if (!ui.onTick) process.stdout.write(`${test ? ' [테스트]' : ''}${seen ? ` (상세 이미지 글 ${seen.length}자)` : ' (상세 이미지 글 없음)'}${test ? ` (후기 ${revs.length}개)` : ''}`);
+      message = ko = await generate(facts, f.url, ui, test); made = true;
+    }
+    if (jp) message = t.ja || await translateJa(ko, jpUrl(t.product_no), ui);
+    console.log(` — ${message.length}자${jp && t.ja ? ' (같은 상품 일본 소재의 문구를 다시 씀)' : ''}`);
+    if (dry) { console.log((jp && ko ? `\n[국내 문구${made ? ' — 새로 만듦' : ' — 상품 고정본'}]\n${ko}\n\n[일본어]` : '') + '\n' + message + '\n'); ok++; continue; }   // 화면 출력까지가 성공
     const text = { message, title: '', description: '', cta: 'LEARN_MORE', ...(test ? { style: 'test' } : {}) };
-    if (!test) await api('cafe24-perf', { action: 'copy_save' }, { product_no: t.product_no, product_name: t.product_name, text });   // 테스트 문구는 상품에 고정하지 않음
-    for (const cr of t.creatives) await api('meta-upload', { action: 'creative_save' }, { id: cr.id, text: { ...text, link: cr.url || f.url }, regen: false });
+    if (made && !test) await api('cafe24-perf', { action: 'copy_save' }, { product_no: t.product_no, product_name: t.product_name, text: { ...text, message: ko } });   // 상품에 고정하는 건 국내(한국어) 문구 — 테스트 문구는 고정하지 않음
+    for (const cr of t.creatives) await up({ action: 'creative_save' }, { id: cr.id, text: { ...text, link: cr.url || (jp ? jpUrl(t.product_no) : f.url) }, regen: false });
     if (test) await styleClear(t.creatives.map(c => c.id));
-    ok++; console.log(test ? `✓ 테스트 문구 — 요청한 소재 ${t.creatives.length}개에만 채움 (상품 고정 문구는 그대로)` : `✓ 상품에 고정 + 소재 ${t.creatives.length}개에 채움`);
+    ok++; console.log(test ? `✓ 테스트 문구 — 요청한 소재 ${t.creatives.length}개에만 채움 (상품 고정 문구는 그대로)` : jp ? `✓ 일본어 문구를 일본 소재 ${t.creatives.length}개에 채움${made ? ' (국내 문구도 새로 만들어 상품에 고정)' : ''}` : `✓ 상품에 고정 + 소재 ${t.creatives.length}개에 채움`);
     prog.results.push({ no: t.product_no, name: t.product_name || '', ok: true, n: t.creatives.length, test, at: new Date().toISOString() });
   } catch (e) {
     const m = String(e.message).split('\n')[0]; failed.push(`#${t.product_no} ${m}`); console.log(`\n✗ #${t.product_no}: ${m}`);
     prog.results.push({ no: t.product_no, name: t.product_name || '', ok: false, err: m.slice(0, 200), at: new Date().toISOString() });
-    if (flagged && !dry) { for (const cr of t.creatives) if (cr.regen) await api('meta-upload', { action: 'creative_save' }, { id: cr.id, regen: false }).catch(() => {}); if (t.style === 'test') await styleClear(t.creatives.map(c => c.id)); }   // 요청 풀기 — 1분마다 같은 실패 반복 방지
+    if (flagged && !dry) { for (const cr of t.creatives) if (cr.regen) await up({ action: 'creative_save' }, { id: cr.id, regen: false }).catch(() => {}); if (t.style === 'test') await styleClear(t.creatives.map(c => c.id)); }   // 요청 풀기 — 1분마다 같은 실패 반복 방지
   }   // 이유는 claude.mjs가 한국어로 정리
 }
 prog.phase = 'done'; prog.cur = null; prog.done_at = new Date().toISOString(); await progSave();
 const fail = targets.length - ok;
-console.log(fail ? `\n❌ ${fail}개 실패 · ${ok}개 완료 — 위의 ✗ 줄이 이유예요. 다시 실행하면 실패한 것만 다시 만들어요` : `\n✅ 완료 — 상품 ${ok}개 문구를 만들어 저장했어요`);
-try { fs.appendFileSync(path.join(process.env.HOME || '', 'Library/Logs/gen-copy.log'), `${new Date().toISOString()} ${process.argv.slice(2).join(' ')} → 완료 ${ok} · 실패 ${fail}${fail ? ' · ' + failed.join(' | ') : ''}\n`); } catch { /* 로그는 있으면 좋고 */ }
+console.log(fail ? `\n❌ ${tag}${fail}개 실패 · ${ok}개 완료 — 위의 ✗ 줄이 이유예요. 다시 실행하면 실패한 것만 다시 만들어요` : `\n✅ ${tag}완료 — 상품 ${ok}개 문구를 ${dry ? '출력했어요' : '만들어 저장했어요'}`);
+try { fs.appendFileSync(path.join(process.env.HOME || '', 'Library/Logs/gen-copy.log'), `${new Date().toISOString()} ${process.argv.slice(2).join(' ')}${jp ? ' [일본]' : ''} → 완료 ${ok} · 실패 ${fail}${fail ? ' · ' + failed.join(' | ') : ''}\n`); } catch { /* 로그는 있으면 좋고 */ }
+}
+/* 상품번호를 줬으면 그 몰만(--jp = 일본), 아니면 국내 → 일본. 일본 쪽 오류가 국내 결과를 가리지 않게 따로 잡는다 */
+if (only.length) await main(process.argv.includes('--jp') ? 'jp' : '');
+else { await main(''); try { await main('jp'); } catch (e) { console.log(`\n✗ [일본] ${String(e.message).split('\n')[0]}`); } }

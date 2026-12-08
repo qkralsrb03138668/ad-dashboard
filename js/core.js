@@ -87,8 +87,8 @@ function loadScript(src) {
    광고관리자 저장 키(adc_admgr_*)는 계정별로 따로(jp:adc_admgr_*) · 일본에서 아직 없는 메뉴는 showMenu가 막거나 국내로 돌려보냄 · 서버 호출 잠금은 sbCall */
 const ssTake = k => { try { const v = sessionStorage.getItem(k); sessionStorage.removeItem(k); return v; } catch (e) { return null; } };
 let ACCT = (() => { try { return sessionStorage.getItem('adc_acct') === 'jp' ? 'jp' : ''; } catch (e) { return ''; } })();
-const ACCT_MENUS = ['admgr', 'bydate', 'ptest'];   // 일본몰에서 열리는 메뉴 (광고 소재 현황은 보기 전용 · 소재 업로드는 소재 등록까지, 2026-12-08)
-const ACCT_SOON = ['upload'];   // 일본몰로 열 예정인 메뉴 — 지금은 '준비 중'. 그 밖은 '국내만'
+const ACCT_MENUS = ['admgr', 'bydate', 'ptest', 'upload'];   // 일본몰에서 열리는 메뉴 (광고관리자·광고 소재 현황은 보기 전용 · 소재 업로드·광고 업로드는 쓰기, 2026-12-08)
+const ACCT_SOON = [];   // 일본몰로 열 예정인 메뉴 — 지금은 '준비 중'. 그 밖은 '국내만'
 const acctKey = (k, a = ACCT) => a && k.startsWith('adc_admgr_') ? a + ':' + k : k;
 function acctSwitch(a, menu, note) {
   try { if (a) sessionStorage.setItem('adc_acct', a); else sessionStorage.removeItem('adc_acct'); sessionStorage.setItem('adc_menu', menu || 'admgr'); if (note) sessionStorage.setItem('adc_note', note); } catch (e) { /* 저장이 막혀 있으면 국내 첫 화면으로 열림 */ }
@@ -192,8 +192,8 @@ function menuDrawer(open) {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('menu-open')) menuDrawer(false); });
 function showMenu(key) {
   if (key !== 'mycre' && key !== 'bydate' && key !== 'brief' && typeof dnrbPerms === 'function' && dnrbPerms() && !(dnrbPerms().menus || []).includes(key)) { toast('이 메뉴는 권한이 없어요'); return; }   // 내 소재 성과는 로그인한 누구나 (돈이 안 보이는 화면)
-  if (ACCT && !ACCT_MENUS.includes(key)) {   // 일본몰은 아직 광고관리자·광고 소재 현황·소재 업로드만
-    if (ACCT_SOON.includes(key)) { menuDrawer(false); toast('일본몰은 이 메뉴를 아직 준비 중이에요 — 지금은 소재 업로드·광고 소재 현황·광고관리자만 열려요'); return; }
+  if (ACCT && !ACCT_MENUS.includes(key)) {   // 일본몰에 아직 없는 메뉴
+    if (ACCT_SOON.includes(key)) { menuDrawer(false); toast('일본몰은 이 메뉴를 아직 준비 중이에요 — 지금은 소재 업로드·광고 업로드·광고 소재 현황·광고관리자만 열려요'); return; }
     const label = (document.querySelector(`.side-menu .menu-item[data-menu="${key}"]`) || {}).textContent || '이 메뉴';
     return acctSwitch('', key, `국내몰로 돌아왔어요 — ${label.trim()}는 국내만 있어요`);
   }

@@ -133,3 +133,5 @@ GitHub Pages 대신 로컬 파일로 열거나, config.js만 따로 넣은 사�
 1. SQL Editor에서 `supabase/migrations/0025_creatives_mall.sql` 실행 (먼저)
 2. `supabase functions deploy meta-upload --project-ref <프로젝트>`
 3. 쓰기 토큰(`META_WRITE_TOKEN`)의 시스템 사용자에게 일본 광고 계정 권한(광고 관리)이 있어야 파일이 올라갑니다.
+
+**광고 업로드(일본) — 2026-12-08**: 일본 계정의 광고를 모델로 골라 파일 1개 = 세트 1개 + 광고 1개를 일본 계정에 만듭니다(예산 한도·PIN은 국내와 같음). 서버가 모델 광고의 계정을 확인해 다른 계정이면 만들지 않습니다. 일본 계정에 모델로 쓸 광고가 1개는 있어야 합니다(Meta 광고 관리자에서 직접 생성). 문구는 `scripts/gen-copy.mjs`가 국내 방식 문구(상품 고정본, 없으면 새로 생성)를 일본어로 옮겨 일본 소재에만 넣습니다 — 화면의 [문구 없는 소재 문구 생성] 또는 `node scripts/gen-copy.mjs --dry --jp <상품번호>`(미리보기). 복사·상품 CBO·끌올·예산 변경·켜기/끄기는 일본에서 아직 안 됩니다.

@@ -18,7 +18,7 @@
       SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB5ZHhjcWZ6dGpvZ216dHZheXV4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgzNDEwNzQsImV4cCI6MjEwMzkxNzA3NH0.avyRkwNflDXm3eMygodg7bIf-IIwTrkg5Nv52Uo-c-0",
     }, window.DASH_CFG || {});
   </script>
-  <link rel="stylesheet" href="./css/style.css?v=202612082300" />
+  <link rel="stylesheet" href="./css/style.css?v=202612090030" />
 </head>
 <body>
 <!-- ═══ 로그인 게이트 (Supabase Auth) — 세션 없으면 앱을 가린다 ═══ -->
@@ -188,6 +188,7 @@
         <button class="btn-ghost" style="padding:4px 10px;font-size:.74rem;" onclick="workLogOpen('ad')" title="누가 언제 어떤 소재로 광고를 만들었는지"><i class="fa-solid fa-clock-rotate-left"></i> 작업 내역</button>
         <span class="hdr-note">파일 1개 = 광고세트 1개 + 광고 1개 · 세트 설정·강화옵션·페이지는 모델 광고와 동일, 예산만 입력</span></div>
       <div class="section-body">
+        <div class="jp-only acct-note"><b><i class="fa-solid fa-earth-asia"></i> 일본 광고 계정에 만들어져요</b> — 모델은 일본 계정의 광고를 고르세요(서버가 한 번 더 확인해요). [문구 없는 소재 문구 생성]은 국내 방식으로 만든 문구를 일본어로 번역해 넣어요. 만든 뒤 켜기/끄기·예산 변경은 아직 Meta 광고 관리자에서 해요.</div>
         <!-- ① 모델 광고 -->
         <div style="font-weight:800;color:#1e1b4b;margin-bottom:8px;">① 모델 광고 선택 <span style="font-weight:400;color:#6b7280;font-size:.78rem;">— 이 광고의 세트 설정(타겟·최적화·픽셀)과 페이지·강화옵션을 그대로 복사해요</span></div>
         <div id="upl-model"></div>
@@ -200,7 +201,7 @@
           <i class="fa-solid fa-upload" style="font-size:1.4rem;color:#4f46e5;"></i><div style="margin-top:6px;">파일을 끌어다 놓거나 클릭해서 선택 — JPG · PNG · MP4 · MOV</div>
           <input type="file" id="upl-file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime" style="display:none;" onchange="uplAddFiles(this.files);this.value=''" />
         </div>
-        <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <div class="jp-hide" style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <button class="btn-ghost" onclick="uplIgOpen()" title="인스타 계정의 최근 게시물을 그대로 광고로 — 문구·소재는 게시물 그대로, 랜딩 링크만 입력"><i class="fa-brands fa-instagram"></i> 인스타 게시물로 만들기</button>
           <span style="font-size:.72rem;color:#9ca3af;">게시물 캡션·이미지가 그대로 광고가 돼요 · 모델은 '인스타게시물' 세트의 광고를 고르세요</span></div>
         <div id="upl-files" style="margin-top:12px;"></div>
@@ -217,9 +218,9 @@
           <button class="btn-ghost" onclick="uplTextOpen(-1)"><i class="fa-solid fa-pen"></i> 광고 문구 일괄 기입</button>
           <button class="btn-ghost" id="upl-text-sel" onclick="uplTextOpen(-2)" disabled><i class="fa-solid fa-pen-to-square"></i> 선택 파일 문구 기입</button>
           <button class="btn-ghost" id="upl-budget-sel" onclick="uplBudgetSel()" disabled><i class="fa-solid fa-coins"></i> 선택 파일 예산 입력</button>
-          <button class="btn-ghost" id="upl-gen-test" onclick="uplGenTest()" disabled title="체크한 소재에 '테스트' 문구(부르기 → 공감 → 해결 → 증거·걸리는 점 → 권유)를 만들어요 — 상세 이미지 글·쇼핑몰 후기 근거, 상품 고정 문구는 그대로"><i class="fa-solid fa-flask"></i> 테스트 문구 생성</button>
+          <button class="btn-ghost jp-hide" id="upl-gen-test" onclick="uplGenTest()" disabled title="체크한 소재에 '테스트' 문구(부르기 → 공감 → 해결 → 증거·걸리는 점 → 권유)를 만들어요 — 상세 이미지 글·쇼핑몰 후기 근거, 상품 고정 문구는 그대로"><i class="fa-solid fa-flask"></i> 테스트 문구 생성</button>
           <button class="btn-ghost" id="upl-gen-copy" onclick="uplGenCopy()" title="문구가 없는 등록 소재의 문구를 만들어요 (체크한 게 있으면 그중 문구 없는 것만) — 이 맥이 1분 안에 받아서 생성"><i class="fa-solid fa-wand-magic-sparkles"></i> 문구 없는 소재 문구 생성</button>
-          <button class="btn-ghost" id="upl-regen-sel" onclick="uplRegenSel()" disabled title="체크한 등록 소재의 상품 문구를 다시 만들어요 — 이 맥이 1분 안에 받아서 생성"><i class="fa-solid fa-rotate"></i> 선택 소재 문구 다시 생성</button>
+          <button class="btn-ghost jp-hide" id="upl-regen-sel" onclick="uplRegenSel()" disabled title="체크한 등록 소재의 상품 문구를 다시 만들어요 — 이 맥이 1분 안에 받아서 생성"><i class="fa-solid fa-rotate"></i> 선택 소재 문구 다시 생성</button>
           <button class="btn-ghost" onclick="uplDiagnose()" title="실제 생성 없이 Meta에 세트·크리에이티브·광고 생성 요청을 검증"><i class="fa-solid fa-stethoscope"></i> 연결 진단</button>
           <div class="input-group" style="margin:0;margin-left:auto;"><label>PIN</label>
             <input class="inp" id="upl-pin" type="password" inputmode="numeric" placeholder="예산 변경 PIN" style="width:130px;background:#fff;" /></div>
@@ -618,15 +619,15 @@
   <button class="menu-item" data-menu="mycre" data-role="marketer" onclick="showMenu('mycre')"><i class="fa-solid fa-chart-simple"></i>내 소재</button>
   <button class="menu-item" onclick="menuDrawer(true)"><i class="fa-solid fa-bars"></i>더보기</button>
 </nav>
-<script src="./js/core.js?v=202612082300"></script>
-<script src="./js/auth.js?v=202612082300"></script>
+<script src="./js/core.js?v=202612090030"></script>
+<script src="./js/auth.js?v=202612090030"></script>
 <script src="./js/home.js?v=202610061613"></script>
 <script src="./js/creatives.js?v=202610061613"></script>
-<script src="./js/checkboard.js?v=202612082300"></script>
-<script src="./js/register.js?v=202612082300"></script>
-<script src="./js/upload.js?v=202612082300"></script>
-<script src="./js/admgr.js?v=202612082300"></script>
-<script src="./js/admgr-budget.js?v=202612081500"></script>
+<script src="./js/checkboard.js?v=202612090030"></script>
+<script src="./js/register.js?v=202612090030"></script>
+<script src="./js/upload.js?v=202612090030"></script>
+<script src="./js/admgr.js?v=202612090030"></script>
+<script src="./js/admgr-budget.js?v=202612090030"></script>
 <script src="./js/admgr-tabs.js?v=202612081500"></script>
 <script src="./js/admgr-alerts.js?v=202612072300"></script>
 <script src="./js/admgr-board.js?v=202611161700"></script>
