@@ -125,7 +125,7 @@ async function sbCall(fn, params, payload, _retried) {
   const err = new Error(msg); err.status = res.status; throw err;   // status: 호출한 쪽이 입력 오류(4xx)와 일시 오류를 가르게 (광고 업로드 자동 재시도, 2026-11-04)
 }
 const SB_HTTP_MSG = { 401: '로그인이 필요해요 (세션 만료 — 새로고침 후 다시 로그인)', 403: '권한이 없어요 (관리자만)', 413: '보내는 데이터가 너무 커요 (서버 한도 초과)', 429: '요청이 너무 잦아요 — 잠시 후 다시 시도' };
-const ACCT_READ = ['hierarchy', 'usage', 'creatives', 'preview', 'adstats', 'adcopy', 'targeting', 'hourlystats'];   // 일본 계정에서 부르는 Meta 읽기 (서버 JP_ACTIONS 안)
+const ACCT_READ = ['hierarchy', 'usage', 'creatives', 'preview', 'adstats', 'adcopy', 'targeting', 'hourlystats', 'mycre'];   // 일본 계정에서 부르는 Meta 읽기 (서버 JP_ACTIONS 안)
 function metaGet(params) { return sbCall('meta-ads', params); }
 function metaPost(params, payload) { return sbCall('meta-ads', params, payload); }
 /* meta-budget 함수 (예산 쓰기) — 읽기 함수와 분리된 별도 엔드포인트 */

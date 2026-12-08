@@ -1144,6 +1144,7 @@ await (async () => {
   try {
     g('lsSet')('adc_admgr_draft', { a: 1 }); assert.equal(store['jp:adc_admgr_draft'], '{"a":1}'); assert.equal(g('dnrbCan')('budget'), false);
     urls = []; await sbCall('meta-ads', { action: 'hierarchy', preset: 'today' }); assert.ok(urls[0].includes('acct=jp'));
+    await sbCall('meta-ads', { action: 'mycre', preset: 'upload60' }); assert.ok(urls[1].includes('action=mycre') && urls[1].includes('acct=jp')); urls.length = 1;   // 광고 소재 현황(12/8)
     await rejects(() => sbCall('meta-budget', { action: 'status' }), /보기 전용/);                       // 예산 함수는 읽기도 안 나감
     await rejects(() => sbCall('meta-upload', { action: 'marker_sync' }, {}), /보기 전용/);
     await rejects(() => sbCall('meta-ads', { action: 'state_save' }, { rows: [] }), /보기 전용/);         // Meta 읽기 함수라도 쓰기는 막힘

@@ -87,13 +87,14 @@ function loadScript(src) {
    광고관리자 저장 키(adc_admgr_*)는 계정별로 따로(jp:adc_admgr_*) · 일본에서 아직 없는 메뉴는 showMenu가 막거나 국내로 돌려보냄 · 서버 호출 잠금은 sbCall */
 const ssTake = k => { try { const v = sessionStorage.getItem(k); sessionStorage.removeItem(k); return v; } catch (e) { return null; } };
 let ACCT = (() => { try { return sessionStorage.getItem('adc_acct') === 'jp' ? 'jp' : ''; } catch (e) { return ''; } })();
-const ACCT_SOON = ['ptest', 'bydate', 'upload'];   // 일본몰로 열 예정인 메뉴 — 지금은 '준비 중'. 그 밖(광고관리자 제외)은 '국내만'
+const ACCT_MENUS = ['admgr', 'bydate'];   // 일본몰에서 열리는 메뉴 (광고 소재 현황은 12/8부터 보기 전용)
+const ACCT_SOON = ['ptest', 'upload'];   // 일본몰로 열 예정인 메뉴 — 지금은 '준비 중'. 그 밖은 '국내만'
 const acctKey = (k, a = ACCT) => a && k.startsWith('adc_admgr_') ? a + ':' + k : k;
 function acctSwitch(a, menu, note) {
   try { if (a) sessionStorage.setItem('adc_acct', a); else sessionStorage.removeItem('adc_acct'); sessionStorage.setItem('adc_menu', menu || 'admgr'); if (note) sessionStorage.setItem('adc_note', note); } catch (e) { /* 저장이 막혀 있으면 국내 첫 화면으로 열림 */ }
   location.reload();
 }
-function acctPick(a) { if (a !== ACCT) acctSwitch(a, a ? 'admgr' : curMenu); }   // 일본으로: 광고관리자부터 · 국내로: 보던 메뉴 그대로
+function acctPick(a) { if (a !== ACCT) acctSwitch(a, a && !ACCT_MENUS.includes(curMenu) ? 'admgr' : curMenu); }   // 일본으로: 광고관리자부터 · 국내로: 보던 메뉴 그대로
 /* 몰 표시 — 버튼 켜짐·일본일 때 화면 색(body.acct-jp)·메뉴마다 '준비 중'/'국내만' 딱지. 버튼은 광고관리자를 볼 수 있는 계정에만 (일본은 아직 그 메뉴뿐) */
 function acctUi(authed) {
   const sw = $('acct-switch'); if (!sw) return;
@@ -102,7 +103,7 @@ function acctUi(authed) {
   sw.style.display = can ? '' : 'none';
   sw.querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.acct || '') === ACCT));
   document.body.classList.toggle('acct-jp', !!ACCT);
-  document.querySelectorAll('.menu-item[data-menu]').forEach(el => { const k = el.dataset.menu, t = !ACCT || k === 'admgr' ? '' : ACCT_SOON.includes(k) ? '준비 중' : '국내만';
+  document.querySelectorAll('.menu-item[data-menu]').forEach(el => { const k = el.dataset.menu, t = !ACCT || ACCT_MENUS.includes(k) ? '' : ACCT_SOON.includes(k) ? '준비 중' : '국내만';
     el.classList.toggle('acct-dim', !!t); if (t) el.dataset.acctTag = t; else delete el.dataset.acctTag; });
 }
 function lsGet(k, d) { try { const v = JSON.parse(localStorage.getItem(acctKey(k))); return v ?? d; } catch(e) { return d; } }
@@ -191,8 +192,8 @@ function menuDrawer(open) {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('menu-open')) menuDrawer(false); });
 function showMenu(key) {
   if (key !== 'mycre' && key !== 'bydate' && key !== 'brief' && typeof dnrbPerms === 'function' && dnrbPerms() && !(dnrbPerms().menus || []).includes(key)) { toast('이 메뉴는 권한이 없어요'); return; }   // 내 소재 성과는 로그인한 누구나 (돈이 안 보이는 화면)
-  if (ACCT && key !== 'admgr') {   // 일본몰은 아직 광고관리자만
-    if (ACCT_SOON.includes(key)) { menuDrawer(false); toast('일본몰은 이 메뉴를 아직 준비 중이에요 — 지금은 광고관리자만 볼 수 있어요'); return; }
+  if (ACCT && !ACCT_MENUS.includes(key)) {   // 일본몰은 아직 광고관리자·광고 소재 현황만
+    if (ACCT_SOON.includes(key)) { menuDrawer(false); toast('일본몰은 이 메뉴를 아직 준비 중이에요 — 지금은 광고관리자·광고 소재 현황만 볼 수 있어요'); return; }
     const label = (document.querySelector(`.side-menu .menu-item[data-menu="${key}"]`) || {}).textContent || '이 메뉴';
     return acctSwitch('', key, `국내몰로 돌아왔어요 — ${label.trim()}는 국내만 있어요`);
   }
@@ -295,7 +296,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await authInit();    // 로그인(워크스페이스 자동 로그인 포함)을 먼저 — 첫 화면 요청이 로그인 전에 나가 401 → 새 세션을 지우던 경합 (2026-10-27)
   acctUi(true);
   const m0 = ssTake('adc_menu'), note = ssTake('adc_note');   // 몰 전환으로 새로 열린 경우 — 보던 메뉴로
-  showMenu(ACCT ? 'admgr' : m0 && $('sec-' + (ADMGR_SOLO[m0] ? 'admgr' : m0)) ? m0 : 'ptest');   // 첫 화면 = 소재 업로드 (2026-09-11: 분석 메뉴는 CSV 기반 옛 기능이라 접어 둠) · 일본몰은 광고관리자
+  showMenu(ACCT ? (ACCT_MENUS.includes(m0) ? m0 : 'admgr') : m0 && $('sec-' + (ADMGR_SOLO[m0] ? 'admgr' : m0)) ? m0 : 'ptest');   // 첫 화면 = 소재 업로드 (2026-09-11: 분석 메뉴는 CSV 기반 옛 기능이라 접어 둠) · 일본몰은 광고관리자
   if (note) setTimeout(() => toast(note), 400);
   backupToServer().then(d => { if (d) console.info('서버 백업 완료', d.day, d.bytes + 'B'); }).catch(e => console.warn('서버 백업 실패', e.message));   // 하루 1회, 실패해도 조용히(콘솔만)
 });

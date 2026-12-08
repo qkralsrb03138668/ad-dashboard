@@ -37,7 +37,7 @@ const cacheGetAny = (k: string) => cacheGetAny0(ak(k));
 const cacheSet = (k: string, v: unknown) => cacheSet0(ak(k), v);
 const usageBy: Record<string, Usage | null> = {};
 const U = { get v(): Usage | null { return usageBy[acctOf()] ?? null; }, set v(x: Usage | null) { usageBy[acctOf()] = x; } };   // 사용량(%)은 광고 계정마다 따로
-const JP_ACTIONS = ["hierarchy", "usage", "budgethistory", "creatives", "preview", "adstats", "adcopy", "targeting", "hourlystats"];   // 일본 계정에 열어 둔 액션 — 전부 읽기, 우리 DB에 쓰는 것 없음
+const JP_ACTIONS = ["hierarchy", "usage", "budgethistory", "creatives", "preview", "adstats", "adcopy", "targeting", "hourlystats", "mycre"];   // 일본 계정에 열어 둔 액션 — 전부 읽기. 우리 DB에 쓰는 건 mycre의 꺼진 날짜 기록(일본 전용 키 set_off_dates_jp)뿐
 function readUsage(res: Response) {
   let pct = 0, regain = 0; const detail: Record<string, unknown> = {};
   for (const h of ["x-business-use-case-usage", "x-ad-account-usage", "x-fb-ads-insights-throttle", "x-app-usage"]) {
@@ -581,12 +581,12 @@ function mycreRange(url: URL, today: string): MyRange {
   return { since: addDays(today, -n), until: addDays(today, -1), label: `최근 ${n}일` };
 }
 // 지정 캠페인 안의 광고 전부 + 그 기간 성과 (range 없으면 등록 이후 누적 — 일별 스냅샷용) (fetchTestads와 같은 모양) — 꺼진 지 오래된 것은 빼고: 켜져 있거나 최근 60일 안에 만든 것
-async function fetchCampAds(c: Creds, campIds: string[], today: string, range: MyRange | null = null) {
+async function fetchCampAds(c: Creds, campIds: string[], today: string, range: MyRange | null = null, all = false) {   // all = 캠페인을 안 가리고 계정 전체 (일본 계정 — 2026-12-08)
   type R = Record<string, unknown>;
-  const filt = JSON.stringify([{ field: "campaign.id", operator: "IN", value: campIds }]);
+  const filt: Record<string, string> = all ? {} : { filtering: JSON.stringify([{ field: "campaign.id", operator: "IN", value: campIds }]) };
   const [adRows, insRows] = await Promise.all([
-    graphGetAll(`${c.account}/ads`, { fields: "id,name,status,effective_status,created_time,adset_id,adset{name},campaign{name},creative{id,video_id,image_hash}", filtering: filt, limit: "500" }, c.token, 20),
-    graphGetAll(`${c.account}/insights`, { time_range: JSON.stringify(range ? { since: range.since, until: range.until } : { since: "2024-01-01", until: today }), level: "ad", filtering: filt, limit: "500", action_attribution_windows: JSON.stringify(["7d_click", "default"]), 
+    graphGetAll(`${c.account}/ads`, { fields: "id,name,status,effective_status,created_time,adset_id,adset{name},campaign{name},creative{id,video_id,image_hash}", ...filt, limit: "500" }, c.token, 20),
+    graphGetAll(`${c.account}/insights`, { time_range: JSON.stringify(range ? { since: range.since, until: range.until } : { since: "2024-01-01", until: today }), level: "ad", ...filt, limit: "500", action_attribution_windows: JSON.stringify(["7d_click", "default"]), 
       fields: "ad_id,spend,actions,action_values,impressions,reach,frequency,inline_link_clicks,video_thruplay_watched_actions" }, c.token, 20),
   ]);
   const metric = new Map(insRows.map((r) => [String(r.ad_id ?? ""), r]));
@@ -621,7 +621,8 @@ async function snapshotCampAds(c: Creds, campIds: string[], today: string) {
 const OFF_PAGES = 10;
 type Reon = Record<string, { at: string; off: string }>;   // 다시 켠 기록 (2026-12-08 재테스트중 표시) — 꺼져 있던 걸 켠 시각(at)과 그 전에 꺼진 시각(off). 다시 끄면 지운다
 async function offDatesAdvance(c: Creds, steps = 2, reset = false): Promise<{ off: Record<string, string>; reon: Reon; upto: string; caught: boolean }> {
-  const r0 = reset ? null : await dbRest("shared_state?key=eq.set_off_dates&select=data");   // reset: 저장분을 버리고 88일 전부터 다시 (규칙이 바뀌었을 때)
+  const offKey = acctOf() ? `set_off_dates_${acctOf()}` : "set_off_dates";   // 일본 계정은 따로 — 진행 위치(upto)를 같이 쓰면 국내 기록이 건너뛰어진다
+  const r0 = reset ? null : await dbRest(`shared_state?key=eq.${offKey}&select=data`);   // reset: 저장분을 버리고 88일 전부터 다시 (규칙이 바뀌었을 때)
   const st = ((r0 && r0.ok ? (await r0.json())[0]?.data : null) ?? {}) as { upto?: string; off?: Record<string, string>; reon?: Reon };
   const off = { ...(st.off ?? {}) }, reon: Reon = { ...(st.reon ?? {}) }, now = Date.now();
   let upto = st.upto ? Date.parse(st.upto) : now - (reset ? 88 : 62) * 86400_000, moved = false;
@@ -648,15 +649,15 @@ async function offDatesAdvance(c: Creds, steps = 2, reset = false): Promise<{ of
     for (const [k, v] of Object.entries(reon)) if (Date.parse(v.at) < old) delete reon[k];
     const ver = new Date().toISOString();
     await dbRest("shared_state?on_conflict=key", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-      body: JSON.stringify({ key: "set_off_dates", data: { upto: new Date(upto).toISOString(), off, reon }, ver, updated_by: "meta-ads", updated_at: ver }) });
+      body: JSON.stringify({ key: offKey, data: { upto: new Date(upto).toISOString(), off, reon }, ver, updated_by: "meta-ads", updated_at: ver }) });
   }
   return { off, reon, upto: new Date(upto).toISOString(), caught: upto >= now - 60_000 };
 }
-async function buildMycre(c: Creds, today: string, camps: { id: string; name: string }[] = [], ace: AceRule = ACE_DEFAULT, range: MyRange | null = null) {
+async function buildMycre(c: Creds, today: string, camps: { id: string; name: string }[] = [], ace: AceRule = ACE_DEFAULT, range: MyRange | null = null, all = false) {
   type R = Record<string, unknown>;
   let ads: R[];
-  if (camps.length) {
-    ads = await fetchCampAds(c, camps.map((x) => x.id), today, range);
+  if (camps.length || all) {
+    ads = await fetchCampAds(c, camps.map((x) => x.id), today, range, all);
   } else {
   const tk = `meta:testads:test:${today}`;
   let t = (await cacheGet(tk, 15 * 60 * 1000)) as { ads: R[] } | null;
@@ -1030,12 +1031,13 @@ async function handle(req: Request): Promise<Response> {
        재료: 테스트 소재 목록(공유 캐시) + 테스트가 끝났지만 계속 도는 소재의 현재 성과(추가 1~수 호출) + 판정·요청 기록 + 등록 기록(만든 사람) + 일별 스냅샷(추세) */
     if (action === "mycre") {
       const today = seoulToday();
-      const camps = await mycreCamps(), ace = await mycreAce(), range = mycreRange(url, today);
+      const jp = !!acctOf();   // 일본 계정: 캠페인을 안 가리고 계정 전체 (국내의 '보여줄 캠페인' 설정은 국내 캠페인 id라 안 맞음)
+      const camps = jp ? [] : await mycreCamps(), ace = await mycreAce(), range = mycreRange(url, today);
       const cacheKey = mycreKey(today, camps, ace, range);   // 캠페인 지정·주력 기준·기간이 바뀌면 키가 달라져 바로 새로 만든다
       const fresh = url.searchParams.get("fresh") === "1";   // 새로고침 버튼 — 그래도 2분 안에 만든 것이 있으면 그걸 준다 (연타 방어)
-      const pre = await metaPre(cacheKey, fresh ? 2 * 60_000 : url.searchParams.get("preset") === "upload60" ? 30 * 60_000 : range.until === today ? 10 * 60_000 : 180 * 60_000);   // 날짜별 소재는 5분 수집이 25분마다 데워 두므로 30분   // 오늘이 낀 기간은 10분, 지난 기간은 3시간 (그 사이 5분 수집이 다시 데워 둔다)
+      const pre = await metaPre(cacheKey, fresh ? 2 * 60_000 : url.searchParams.get("preset") === "upload60" ? (jp ? 10 : 30) * 60_000 : range.until === today ? 10 * 60_000 : 180 * 60_000);   // 일본은 5분 수집이 없어 10분   // 날짜별 소재는 5분 수집이 25분마다 데워 두므로 30분   // 오늘이 낀 기간은 10분, 지난 기간은 3시간 (그 사이 5분 수집이 다시 데워 둔다)
       if (pre) return pre;
-      const body = await buildMycre(c, today, camps, ace, range);
+      const body = await buildMycre(c, today, camps, ace, range, jp);
       await cacheSet(cacheKey, body);
       return json(body);
     }
