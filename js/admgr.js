@@ -626,7 +626,7 @@ function renderAdmgrHier(R, setsInSel, adsInSel, cfg) {
 
   let table;
   if (!vis.length) {
-    table = `<div class="empty-state" style="padding:36px;"><p>조건에 맞는 행이 없어요.</p></div>`;
+    table = `<div class="empty-state" style="padding:36px;"><p>${ACCT && !(admgr.data.campaigns || []).length ? '일본 계정에 아직 캠페인이 없어요. Meta에서 광고를 만들면 여기에 나와요.' : '조건에 맞는 행이 없어요.'}</p></div>`;
   } else if (admgrMobile()) {
     table = '';   // 폰은 카드만 보인다(CSS로 표 숨김) — 보이지 않는 표까지 만들어 파싱하던 것 (2026-10-26 점검). 창 크기 바뀌면 resize가 다시 그린다
   } else if (isCamp || isSet) {
