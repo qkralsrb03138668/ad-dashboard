@@ -1073,7 +1073,7 @@ test('admgrFastItem·admgrFastKeep (12/7 증액 기록): 임시 저장만 한 �
   assert.equal(item(nw)(35000).to, 35000);   // 게시함 → 새 기록
   assert.equal(item(old)(30000).day, '2026-12-03');
 });
-test('admgrRepeatPick (12/1 중복 경고에서 골라 빼기): 경고에 뜬 것 중 체크한 것만 — 경고에 없던 id·체크 안 한 것은 그대로', () => {
+test('admgrRepeatPick (12/9 중복 경고에서 체크 푼 것만 빼기): 경고에 뜬 것 중 고른 것만 — 경고에 없던 id·안 고른 것은 그대로', () => {
   const P = ctx.admgrRepeatPick;
   assert.deepEqual([...P(['a', 'b', 'c'], ['b', 'x'])], ['b']);
   assert.deepEqual([...P(['a', 'b'], [])], []);

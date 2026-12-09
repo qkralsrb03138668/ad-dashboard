@@ -165,17 +165,11 @@ function admgrPubProgress(done, total, ms) {   // 게시 진행률 — pct = 끝
   const pct = total > 0 ? Math.round(done / total * 100) : 0;
   return { pct, left: done > 0 && done < total ? Math.max(1, Math.round(ms / done * (total - done) / 1000)) : null };
 }
-function admgrRepeatPick(repeat, checked) { return (repeat || []).filter(id => checked.includes(id)); }   // 경고에 뜬 것 중 체크한 것만 — 순수 계산 (test/run.mjs)
-function admgrPublishDropRepeats() {   // 경고에 뜬 세트 중 체크한 것만 임시 저장에서 빼고 게시 확인창을 다시 연다 (2026-12-01 사용자 요청: 전부가 아니라 골라서)
-  const drop = admgrRepeatPick(admgrPublishDrafts.repeat, [...document.querySelectorAll('.admgr-rep-chk:checked')].map(x => x.value));
-  if (!drop.length) { toast('뺄 세트를 체크해 주세요'); return; }
-  for (const id of drop) delete admgrDraft[id];
-  lsSet('adc_admgr_draft', admgrDraft); closeModal('admgr-budget-modal'); renderAdmgr(true); admgrPublishDrafts();
-}
+function admgrRepeatPick(repeat, picked) { return (repeat || []).filter(id => picked.includes(id)); }   // 경고에 뜬 것 중 고른 것만 — 순수 계산 (test/run.mjs)
 async function admgrPublishDrafts() {
   const w = admgr.write;
   if (!w.pin) { admgrPinPrompt(admgrPublishDrafts); return; }
-  const targets = admgrDraftTargets();
+  let targets = admgrDraftTargets();
   if (!targets.length) { toast('게시할 임시 저장이 없어요'); return; }
   const bad = targets.filter(t => t.kind === 'budget' && (t.to < 1000 || t.to > w.st.max_budget));
   if (bad.length) { toast(`상한(${comma(w.st.max_budget)}원)·하한(1,000원)을 벗어난 임시 저장이 ${bad.length}개 있어요 — 고친 뒤 다시 눌러주세요`); return; }
@@ -187,12 +181,16 @@ async function admgrPublishDrafts() {
   admgrPublishDrafts.repeat = hits.map(h => h.t.id);
   const kt = admgrRepeatWhen;
   const repWarn = (hits.length ? `<div style="background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:8px;padding:8px 10px;margin-bottom:8px;"><b>⚠ 3일 안에 이미 같은 방향으로 바꾼 세트 ${hits.length}개가 들어 있어요</b>
-      ${hits.map(h => `<label style="display:flex;gap:6px;align-items:flex-start;font-size:.74rem;font-weight:400;cursor:pointer;margin-top:3px;"><input type="checkbox" class="admgr-rep-chk" value="${esc(h.t.id)}" checked style="margin-top:2px;flex:none;" onchange="$('admgr-rep-btn').textContent='체크한 '+document.querySelectorAll('.admgr-rep-chk:checked').length+'개 빼고 게시'"/><span>${esc(admgrBase(h.t.name))}: ${kt(h.e.time)}에 ${comma(h.e.old_value)} → ${comma(h.e.new_value)} ${h.dir > 0 ? '올림' : '줄임'} · 이번에 ${comma(h.t.from)} → <b>${comma(h.t.to)}</b></span></label>`).join('')}
-      <div style="margin-top:6px;"><button class="btn-ghost" id="admgr-rep-btn" style="padding:4px 10px;font-size:.74rem;" onclick="admgrPublishDropRepeats()">체크한 ${hits.length}개 빼고 게시</button> <span style="font-size:.7rem;">체크를 풀면 그 세트는 아래 [게시]에 같이 들어가요</span></div></div>` : '')
+      ${hits.map(h => `<label style="display:flex;gap:6px;align-items:flex-start;font-size:.74rem;font-weight:400;cursor:pointer;margin-top:3px;"><input type="checkbox" class="admgr-rep-chk" value="${esc(h.t.id)}" checked style="margin-top:2px;flex:none;" onchange="$('abm-ok').textContent=(${targets.length - hits.length}+document.querySelectorAll('.admgr-rep-chk:checked').length)+'개 게시'"/><span>${esc(admgrBase(h.t.name))}: ${kt(h.e.time)}에 ${comma(h.e.old_value)} → ${comma(h.e.new_value)} ${h.dir > 0 ? '올림' : '줄임'} · 이번에 ${comma(h.t.from)} → <b>${comma(h.t.to)}</b></span></label>`).join('')}
+      <div style="margin-top:6px;font-size:.72rem;"><b>체크를 풀면 그 세트는 이번 게시에서 빠지고 임시 저장도 지워져요</b> · 체크한 채로 두면 한 번 더 바뀌어요</div></div>` : '')
     + note;
   const capCfg = typeof admgrAlertCfg === 'function' ? admgrAlertCfg() : { cap: 0 }, B = typeof admgrBudgetTotal === 'function' ? admgrBudgetTotal(true) : null;
   const capWarn = B && capCfg.cap > 0 && B.after > capCfg.cap ? `<div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:8px;padding:8px 10px;margin-bottom:8px;font-weight:700;">⚠ 게시하면 켜진 일예산 합계가 ${comma(B.after)}원 — 상한 ${comma(capCfg.cap)}원을 ${comma(B.after - capCfg.cap)}원 넘어요</div>` : '';
   admgrConfirmModal(`임시 저장 ${targets.length}개 게시`, `${repWarn}${capWarn}${lines}<br/><span style="color:#9ca3af;font-size:.72rem;">Meta에 즉시 반영돼요 · 순서대로 처리(개당 1초쯤)</span>`, `${targets.length}개 게시`, async () => {
+    /* 경고 줄 체크 = 게시에 포함 · 풀면 빠짐 (2026-12-09 — 전엔 체크 = 빼기라, 체크를 풀고 [게시]를 누르면 전부 게시됐다) */
+    const skip = new Set(admgrRepeatPick(admgrPublishDrafts.repeat, [...document.querySelectorAll('.admgr-rep-chk:not(:checked)')].map(x => x.value)));
+    if (skip.size) { for (const id of skip) delete admgrDraft[id]; lsSet('adc_admgr_draft', admgrDraft); targets = targets.filter(t => !skip.has(t.id)); renderAdmgr(true);
+      if (!targets.length) { toast(`${skip.size}개를 임시 저장에서 뺐어요 — 게시할 게 남지 않았어요`); return; } }
     /* 진행 중 → 결과 알림창 (2026-09-07 사용자 요청: 적용됐는지 안 됐는지 창으로). 2026-11-18: 진행률 % 막대 · 지금 처리 중인 세트 · 끝난 것 ✓/✗ · 남은 시간 */
     const results = [], t0 = Date.now(), what = t => t.kind === 'status' ? (t.status === 'ACTIVE' ? '켜기' : '끄기') : `${comma(t.from)} → ${comma(t.to)}`;
     const prog = cur => { const el = $('abm-body'); if (!el) return; const P = admgrPubProgress(results.length, targets.length, Date.now() - t0), fail = results.filter(r => !r.ok).length;
