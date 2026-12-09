@@ -488,6 +488,20 @@ test('admgrAdjCalc(12/4 ⑦): 실판매 약한 세트는 7일 ROAS가 유지·�
   assert.equal(f([S('k')], s7, s3, [], '2026-10-28', 3).map(x => x.act).join(), 'watch');   // 판매 자료 없으면 예전 그대로
 });
 
+test('admgrSoftOf·admgrAdjCalc(12/9 ⑧): 조회 구매 40%↑ 또는 실판매 절반 미만 세트는 증액을 클릭 ROAS로 — 못 넘으면 증액 보류(유지), 넘으면 클릭 기준 +20%·+30%, 해당 없으면 예전 그대로', () => {
+  const soft = g('admgrSoftOf'), f = g('admgrAdjCalc'), J = JSON.stringify;
+  const W = (spend, purchases, roas, pv, r7c) => ({ spend, purchases, value: spend * roas, purchases_1dv: pv, purchases_7d: purchases - pv, value_7d: spend * r7c });
+  assert.equal(soft(W(100000, 10, 10, 3, 9)), null);   // 조회 30% · 판매 자료 없음
+  assert.equal(soft(W(100000, 4, 10, 4, 0)), null);    // 구매 5건 미만은 조회 비중 안 봄
+  assert.equal(J([soft(W(100000, 10, 10, 4, 5)).view, soft(W(100000, 10, 10, 4, 5)).r7c, soft(W(100000, 10, 10, 0, 9), { low: true, p: 84, q: 2 }).sold]), '[true,5,true]');
+  const S = id => ({ id, name: 'x' + id, status: 'ACTIVE', budget: 40000, created: '2026-10-01T00:00:00+0900' });
+  const s7 = new Map([['a', W(140000, 20, 12, 12, 5.2)], ['b', W(140000, 20, 12, 9, 9.5)], ['c', W(140000, 20, 12, 2, 6)], ['d', W(140000, 20, 12, 2, 6)], ['e', W(140000, 20, 16, 8, 11.5)]]), s3 = new Map([...s7].map(([k]) => [k, W(60000, 8, 12, 0, 12)]));
+  const sold = new Map([['d', { p: 84, q: 2, r7c: 6, low: true, weak: false }]]);
+  const R = f(['a', 'b', 'c', 'd', 'e'].map(S), s7, s3, [], '2026-10-28', 3, undefined, {}, null, sold), by = Object.fromEntries(R.map(x => [x.s.id, x]));
+  assert.equal(R.map(x => x.s.id + ':' + x.act + ':' + x.to).join(), 'a:watch:40000,b:up:48000,c:up:52000,d:watch:40000,e:up:52000');   // a 조회 60%·클릭 520% 보류 · b 조회 45%·클릭 950% +20%(화면은 1200%) · c 조회 10% 예전 그대로 +30% · d 실판매 약함·클릭 600% 보류 · e 클릭 1150% +30%
+  assert.ok(by.a.softHold && /클릭 ROAS 520%/.test(by.a.why) && /조회 구매 60%/.test(by.a.why) && by.d.softHold && /실판매 2개 \/ Meta 84건/.test(by.d.why) && !by.c.soft && /클릭 ROAS 950%/.test(by.b.why));
+});
+
 test('admgrSoldCalc(12/4): 상품 7일 Meta 구매 vs 카페24 판매 — 절반 미만 + 클릭7일 450% 미만만 실판매 확인, 상품 Meta 10건 미만·클릭 ROAS 높음·판매 충분은 표시 없음', () => {
   const f = g('admgrSoldCalc'), key = g('admgrProdKey');
   const idx = ['(구스) 르노 패딩 (2 colors)', '밀키 무스탕 코트 (cream)', '소량 니트'].map((name, i) => ({ no: i + 1, name, n: key(name) }));
