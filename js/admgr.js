@@ -524,10 +524,11 @@ function renderAdmgr(keepScroll) {
   const rest = (admgr.solo ? '' : tabs) + main + pubBar;
   if (hadFocus && $('admgr-rest') && $('admgr-banner')) { $('admgr-banner').innerHTML = banner; $('admgr-rest').innerHTML = rest; }
   else body.innerHTML = `<div id="admgr-banner">${banner}</div>${controls}<div id="admgr-rest">${rest}</div>`;
-  window.scrollTo(0, pageY);
-  if (sc) { const w = body.querySelector('.table-wrap'); if (w) { w.scrollTop = sc.t; w.scrollLeft = sc.l; } }
   if (['camp', 'set', 'ad'].includes(admgr.view)) admgrColsApply();   // 열 표시/순서 (Meta의 '열' 메뉴) — 너비 적용보다 먼저
   admgrColResize();   // 표를 새로 그릴 때마다 핸들 재부착 + 저장된 너비 재적용 (원본 규칙)
+  /* 스크롤 복원은 열 숨김·너비 적용 뒤에 — 그 전엔 줄 높이가 달라서 위치가 잘리거나 다른 줄을 가리켰다 (2026-12-13 줄 클릭 시 화면 이동 제보) */
+  if (sc) { const w = body.querySelector('.table-wrap'); if (w) { w.scrollTop = sc.t; w.scrollLeft = sc.l; } }
+  window.scrollTo(0, pageY);
 }
 
 /* ═══ 계층 3탭 (1단계) ═══ */
