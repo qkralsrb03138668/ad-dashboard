@@ -1186,6 +1186,13 @@ await (async () => {
   n++; console.log('  ✓ 계정 전환(12/8): 저장 키 분리 · 일본은 Meta 읽기·소재 등록·광고 만들기만 acct=jp로 · 예산/복사/그 밖의 쓰기 차단 · 배포 전 서버엔 쓰기를 안 보냄');
 })();
 
+test('bydateStaleAt: 서버가 받아 둔 것을 줬을 때만 한국 시각으로', () => {
+  const f = g('bydateStaleAt');
+  assert.equal(f({ fetched_at: '2026-12-14T03:50:54.282Z', _meta: { stale: true, stale_error: 'Meta API 400' } }), '12/14 12:50');
+  assert.equal(f({ fetched_at: '2026-12-14T03:50:54.282Z', _meta: { cached: true } }), '');
+  assert.equal(f({ fetched_at: '2026-12-14T03:50:54.282Z' }), ''); assert.equal(f(null), '');
+});
+
 console.log(`\n모두 통과 (${n}개)`);
 
 function loadSource() {

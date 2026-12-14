@@ -110,6 +110,15 @@ async function metaPre(key: string, ttlMs: number): Promise<Response | null> {
   return null;
 }
 
+/* Meta가 성과를 못 줄 때 받아 둔 마지막 결과로 대신 (2026-12-14) — Meta 쪽 장애로 일부 날짜의 성과 조회가 "Service temporarily unavailable"(code 2)로 거절되면
+   그 날짜가 낀 기간(60일 누적 등)이 통째로 실패해 광고 소재 현황·테스트 소재 탭이 빈 화면이 됐다. 거절되는 날짜가 그때그때 바뀌고(60일 중 10일) 기여기간을 빼도 안 되는 날이 많아
+   나눠 받아 더하면 숫자가 빠진다 → 새로 만들지 못하면 오늘·어제 키에 남은 마지막 결과를 stale_error와 함께 준다(화면이 '언제 받아 둔 것'인지 알림). 없으면 오류 그대로. 한도 오류는 바깥 대기 처리로 */
+async function staleOr(e: unknown, keys: string[]): Promise<Response> {
+  if (isRateLimit(e)) throw e;
+  for (const k of keys) { const st = await cacheGetAny(k); if (st) return withMeta(st, { stale: true, stale_error: String((e as Error)?.message ?? e).slice(0, 200) }); }
+  throw e;
+}
+
 function creds(): { token: string; account: string } | null {
   const sfx = acctOf() ? "_" + acctOf().toUpperCase() : "";   // 일본: META_AD_ACCOUNT_ID_JP (토큰은 META_ACCESS_TOKEN_JP가 있으면 그것, 없으면 국내 토큰 — 같은 시스템 사용자에 새 계정 권한만 주면 됨)
   const token = (sfx && Deno.env.get("META_ACCESS_TOKEN" + sfx)) || (Deno.env.get("META_ACCESS_TOKEN") ?? "");
@@ -125,9 +134,20 @@ async function graphGet(path: string, params: Record<string, string>, token: str
 }
 
 // 페이지네이션 — Meta는 한 번에 최대 500개. paging.next를 따라가며 모은다 (maxPages 상한 = 호출 폭주 방지)
+let noReachAt = 0;   // 이번 실행에서 도달·빈도를 빼고 받은 적이 있으면 그 시각
 async function graphGetAll(path: string, params: Record<string, string>, token: string, maxPages = 6): Promise<Record<string, unknown>[]> {
   const out: Record<string, unknown>[] = [];
-  let body = await graphGet(path, params, token);
+  let body: Record<string, unknown>;
+  const slimOf = (f: string) => f.replace(/,(reach|frequency)(?=[,}]|$)/g, "");
+  if (params.fields && Date.now() - noReachAt < 10 * 60_000) params = { ...params, fields: slimOf(params.fields) };   // 방금 거절됐으면 10분은 처음부터 빼고 묻는다
+  try { body = await graphGet(path, params, token); }
+  catch (e) {
+    /* 도달·빈도 없이 다시 (2026-12-14): Meta가 여러 날 기간의 도달(reach)·빈도(frequency)를 "Service temporarily unavailable"(code 2)로 거절 — 하루 기간은 되고, 다른 항목(지출·구매·노출·클릭)은 다 된다.
+       캠페인 하나(광고 100개)·한 번에 25줄로 줄여도 같아서 양 문제가 아님. 이 둘 때문에 광고 소재 현황·테스트 소재 탭이 통째로 실패하던 것 → 빼고 받으면 빈도 표시만 비고 나머지는 그대로 */
+    const f = params.fields ?? "", slim = slimOf(f);
+    if ((e as { code?: number })?.code !== 2 || slim === f) throw e;
+    noReachAt = Date.now(); body = await graphGet(path, { ...params, fields: slim }, token);
+  }
   for (let i = 0; i < maxPages; i++) {
     out.push(...((body.data ?? []) as Record<string, unknown>[]));
     const next = (body.paging as { next?: string } | undefined)?.next;
@@ -586,7 +606,7 @@ async function fetchCampAds(c: Creds, campIds: string[], today: string, range: M
   const filt: Record<string, string> = all ? {} : { filtering: JSON.stringify([{ field: "campaign.id", operator: "IN", value: campIds }]) };
   const [adRows, insRows] = await Promise.all([
     graphGetAll(`${c.account}/ads`, { fields: "id,name,status,effective_status,created_time,adset_id,adset{name},campaign{name},creative{id,video_id,image_hash}", ...filt, limit: "500" }, c.token, 20),
-    graphGetAll(`${c.account}/insights`, { time_range: JSON.stringify(range ? { since: range.since, until: range.until } : { since: "2024-01-01", until: today }), level: "ad", ...filt, limit: "500", action_attribution_windows: JSON.stringify(["7d_click", "default"]), 
+    graphGetAll(`${c.account}/insights`, { time_range: JSON.stringify(range ? { since: range.since, until: range.until } : { since: "2024-01-01", until: today }), level: "ad", ...filt, limit: "500", action_attribution_windows: JSON.stringify(["7d_click", "default"]),
       fields: "ad_id,spend,actions,action_values,impressions,reach,frequency,inline_link_clicks,video_thruplay_watched_actions" }, c.token, 20),
   ]);
   const metric = new Map(insRows.map((r) => [String(r.ad_id ?? ""), r]));
@@ -688,7 +708,7 @@ async function buildMycre(c: Creds, today: string, camps: { id: string; name: st
       status: String(a.status ?? ""), effective_status: "ACTIVE", snap_at: new Date().toISOString() }))).catch(() => {});
   }
   if (range) {   // 성과만 그 기간 것으로 (계정 전체를 광고 단위로 한 번 — 기간 안에 돈 광고만 행이 온다)
-    const ins = await graphGetAll(`${c.account}/insights`, { time_range: JSON.stringify({ since: range.since, until: range.until }), level: "ad", limit: "500", action_attribution_windows: JSON.stringify(["7d_click", "default"]), 
+    const ins = await graphGetAll(`${c.account}/insights`, { time_range: JSON.stringify({ since: range.since, until: range.until }), level: "ad", limit: "500", action_attribution_windows: JSON.stringify(["7d_click", "default"]),
       fields: "ad_id,spend,actions,action_values,impressions,frequency,inline_link_clicks" }, c.token, 20);
     const byAd = new Map(ins.map((r) => [String(r.ad_id ?? ""), r]));
     for (const a of ads) { const m = byAd.get(String(a.id));
@@ -819,7 +839,7 @@ async function buildMycre(c: Creds, today: string, camps: { id: string; name: st
     };
     for (const a of out as Record<string, unknown>[]) { put(a); for (const s of (a.sets ?? []) as Record<string, unknown>[]) put(s); }
   } catch (e) { if (isRateLimit(e)) throw e; }
-  return { fetched_at: new Date().toISOString(), scope: camps.map((x) => x.name || x.id), range: range ? { since: range.since, until: range.until, label: range.label } : null, ads: out };
+  return { fetched_at: new Date().toISOString(), scope: camps.map((x) => x.name || x.id), range: range ? { since: range.since, until: range.until, label: range.label } : null, ...(Date.now() - noReachAt < 10 * 60_000 ? { no_freq: true } : {}), ads: out };
 }
 
 Deno.serve((req) => {
@@ -1037,7 +1057,9 @@ async function handle(req: Request): Promise<Response> {
       const fresh = url.searchParams.get("fresh") === "1";   // 새로고침 버튼 — 그래도 2분 안에 만든 것이 있으면 그걸 준다 (연타 방어)
       const pre = await metaPre(cacheKey, fresh ? 2 * 60_000 : url.searchParams.get("preset") === "upload60" ? (jp ? 10 : 30) * 60_000 : range.until === today ? 10 * 60_000 : 180 * 60_000);   // 일본은 5분 수집이 없어 10분   // 날짜별 소재는 5분 수집이 25분마다 데워 두므로 30분   // 오늘이 낀 기간은 10분, 지난 기간은 3시간 (그 사이 5분 수집이 다시 데워 둔다)
       if (pre) return pre;
-      const body = await buildMycre(c, today, camps, ace, range, jp);
+      let body;
+      try { body = await buildMycre(c, today, camps, ace, range, jp); }
+      catch (e) { const y = addDays(today, -1); return await staleOr(e, [cacheKey, mycreKey(y, camps, ace, mycreRange(url, y))]); }
       await cacheSet(cacheKey, body);
       return json(body);
     }
@@ -1048,7 +1070,9 @@ async function handle(req: Request): Promise<Response> {
       const cacheKey = `meta:testads:${kw.toLowerCase()}:${today}`;
       const pre = await metaPre(cacheKey, 5 * 60 * 1000);   // 60초 → 5분 (한도 방어), 사용량 80%↑면 15분
       if (pre) return pre;
-      const body = await fetchTestads(c, kw, today);
+      let body;
+      try { body = await fetchTestads(c, kw, today); }
+      catch (e) { return await staleOr(e, [cacheKey, `meta:testads:${kw.toLowerCase()}:${addDays(today, -1)}`]); }
       await cacheSet(cacheKey, body);
       return json(body);
     }

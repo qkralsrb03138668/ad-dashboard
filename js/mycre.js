@@ -367,6 +367,10 @@ async function bydateFetch(fresh) {
   try { bydate.data = await metaGet(q); } catch (e) { bydate.err = e.message; }   // 실패해도 받아둔 데이터는 그대로
   bydate.loading = false; renderBydate();
 }
+function bydateStaleAt(d = bydate.data) {   // 서버가 Meta 오류로 새로 못 만들고 받아 둔 것을 줬으면(_meta.stale_error) 그 데이터 시각 '12/14 12:50' (한국 시각), 아니면 '' (2026-12-14)
+  if (!d || !d._meta || !d._meta.stale_error) return ''; const t = Date.parse(d.fetched_at || ''); if (isNaN(t)) return '';
+  const k = new Date(t + 9 * 3600e3).toISOString(); return `${+k.slice(5, 7)}/${+k.slice(8, 10)} ${k.slice(11, 16)}`;
+}
 function bydateHas() { const d = bydate.data, r = d && d.range; return !!(r && r.until === todayStr(0) && r.since <= bydateSpan()[0]); }   // 받아둔 것이 고른 기간을 덮으면 다시 안 받는다
 function bydateRangeSet(preset) {
   if (preset === 'custom') { bydate.customOpen = !bydate.customOpen; renderBydate(); return; }
@@ -488,7 +492,7 @@ function renderBydate() {
       ${refresh}
       ${bydate.customOpen ? `<span class="my-custom"><input type="date" class="inp" id="bd-since" value="${esc(rg.since || todayStr(-6))}" max="${todayStr(0)}" /> ~ <input type="date" class="inp" id="bd-until" value="${esc(rg.until || todayStr(0))}" max="${todayStr(0)}" /><button class="btn-analyze" style="padding:5px 12px;" onclick="bydateRangeApply()">적용</button></span>` : ''}</div>
     <div class="my-period"><b class="bd-lbl">정렬</b><span class="ag-seg">${Object.entries(BD_SORTS).map(([k, l]) => `<button class="${bydate.sort === k ? 'on' : ''}" onclick="bydateSort('${k}')">${l}</button>`).join('')}</span></div>`) + `
-    ${bydate.err ? `<div class="info-bar" style="color:#b91c1c;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> 불러오기 실패: ${esc(bydate.err)}${bydate.data ? ' — 마지막으로 받아둔 것을 보여줘요' : ''}</div>` : ''}`;
+    ${bydate.err ? `<div class="info-bar" style="color:#b91c1c;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> 불러오기 실패: ${esc(bydate.err)}${/temporarily unavailable/i.test(bydate.err) ? ' (Meta 쪽 일시 오류 — 잠시 뒤 새로고침해 주세요)' : ''}${bydate.data ? ' — 마지막으로 받아둔 것을 보여줘요' : ''}</div>` : ''}${bydateStaleAt() ? `<div class="info-bar" style="color:#b45309;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> Meta 서버가 지금 성과 데이터를 못 주고 있어요 (Meta 쪽 일시 오류) — <b>${bydateStaleAt()}</b>에 받아 둔 데이터를 보여줘요. 풀리면 새로고침 때 최신으로 바뀌어요</div>` : ''}`;
   if (!bydate.data) { box.innerHTML = head + `<div class="empty-state"><p>${bydate.loading ? '소재를 불러오는 중… (처음엔 10초쯤 걸려요)' : ''}</p></div>`; return; }
 
   const flatAll = (bydate.data.ads || []).flatMap(a => (a.sets && a.sets.length ? a.sets : [a]).map(s => ({ ...s, name: a.name, purchases: s.purchases_7d ?? s.purchases, roas: s.roas_7d !== undefined ? s.roas_7d : s.roas, kind: a.kind, st: !(s.active ?? s.effective_status === 'ACTIVE') ? 'off' : bydateRetest(s) ? 'retest' : /test/i.test(s.adset_name || '') ? 'eval' : 'live', maker: myMaker(a) })));   // 구매·ROAS = 클릭 후 7일 (2026-10-27 사용자: 조회 제외)
