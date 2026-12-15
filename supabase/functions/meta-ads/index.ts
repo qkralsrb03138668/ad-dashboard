@@ -119,6 +119,25 @@ async function staleOr(e: unknown, keys: string[]): Promise<Response> {
   throw e;
 }
 
+/* 테스트 소재만 쉬기 (2026-12-15): 테스트 소재 조회(이름에 test가 든 세트 1,300여 개의 2024년부터 누적 성과)가 Meta에 "request limit"(code 4)로 거절되면 — 사용량 1%인데도 —
+   계정 전체가 10분 '한도 대기'로 잠겼고, 화면(30분마다)과 5분 수집이 같은 조회를 다시 물어 대기가 하루 종일 되풀이됐다 (12/14 13:41·13:54, 12/15 10:26 전부 이 조회).
+   받아 둔 결과(오늘·어제)가 있으면 그것을 주고 이 조회만 30분 쉰다 — 전체 대기는 안 건다. 받아 둔 게 없으면 예전처럼 전체 대기.
+   ponytail: 조회 자체를 가볍게(꺼진 지 오래된 세트 빼기)는 안 건드림 — 30분 뒤에도 계속 거절되면 그때 */
+const TESTADS_PAUSE_MS = 30 * 60_000;
+async function testadsGuarded(c: Creds, kw: string, today: string): Promise<{ body: unknown; stale?: string }> {
+  const k = kw.toLowerCase(), key = `meta:testads:${k}:${today}`, pk = `meta:testads:pause:${k}`;
+  const last = async () => (await cacheGetAny(key)) ?? (await cacheGetAny(`meta:testads:${k}:${addDays(today, -1)}`));
+  const p = await cacheGet(pk, TESTADS_PAUSE_MS) as { error?: string } | null;
+  if (p) { const st = await last(); if (st) return { body: st, stale: p.error ?? "" }; }
+  try { const body = await fetchTestads(c, kw, today); await cacheSet(key, body); return { body }; }
+  catch (e) {
+    const st = isRateLimit(e) ? await last() : null; if (!st) throw e;
+    const error = `${(e as { code?: number })?.code ?? ""} ${String((e as Error)?.message ?? e)}`.trim().slice(0, 200);
+    await cacheSet(pk, { error, at: new Date().toISOString() });
+    return { body: st, stale: error };
+  }
+}
+
 function creds(): { token: string; account: string } | null {
   const sfx = acctOf() ? "_" + acctOf().toUpperCase() : "";   // 일본: META_AD_ACCOUNT_ID_JP (토큰은 META_ACCESS_TOKEN_JP가 있으면 그것, 없으면 국내 토큰 — 같은 시스템 사용자에 새 계정 권한만 주면 됨)
   const token = (sfx && Deno.env.get("META_ACCESS_TOKEN" + sfx)) || (Deno.env.get("META_ACCESS_TOKEN") ?? "");
@@ -913,7 +932,7 @@ async function handle(req: Request): Promise<Response> {
       await cacheSet("meta:sync:last", { at: new Date().toISOString(), campaigns: h.campaigns.length, budget_events: b.count });
       try {
       const tk = `meta:testads:test:${t}`;   // 오늘 아직 아무도 테스트 소재를 안 봤으면 한 번 수집 → test_ad_day에 그날 행 보장 (주간 리포트 기준선)
-      if (!(await cacheGet(tk, 86400_000))) { setCurKey(tk); await cacheSet(tk, await fetchTestads(c, "test", t)); }
+      if (!(await cacheGet(tk, 86400_000))) { setCurKey(tk); await testadsGuarded(c, "test", t); }   // 거절되면 이 조회만 30분 쉼 (2026-12-15)
       /* 내 소재 성과 미리 만들기 (2026-09-22): 최근 7·14·30일·어제는 오늘을 빼고 세서 하루 종일 숫자가 거의 같다 → 화면 요청은 3시간 보관본을 쓰고,
          여기서 2시간 반이 지난 것을 한 번에 하나씩 다시 만들어 늘 데워 둔다 (하루 ≈ 4기간 × 10번 × Meta 2~3호출). 하루 첫 회에는 일별 누적 스냅샷도 같이 */
       {
@@ -1070,11 +1089,10 @@ async function handle(req: Request): Promise<Response> {
       const cacheKey = `meta:testads:${kw.toLowerCase()}:${today}`;
       const pre = await metaPre(cacheKey, 5 * 60 * 1000);   // 60초 → 5분 (한도 방어), 사용량 80%↑면 15분
       if (pre) return pre;
-      let body;
-      try { body = await fetchTestads(c, kw, today); }
+      let r;
+      try { r = await testadsGuarded(c, kw, today); }
       catch (e) { return await staleOr(e, [cacheKey, `meta:testads:${kw.toLowerCase()}:${addDays(today, -1)}`]); }
-      await cacheSet(cacheKey, body);
-      return json(body);
+      return r.stale != null ? withMeta(r.body, { stale: true, stale_error: r.stale }) : json(r.body);
     }
     // 일별 누적 스냅샷 조회 (주간 리포트) — 기간 시작일(d1)과 이전 기간 시작일(d0) 각각 앞 3일까지 → 클라이언트가 날짜 이하 최신 행을 기준선으로 쓴다
     if (action === "daystats") {

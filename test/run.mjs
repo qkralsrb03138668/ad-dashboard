@@ -1193,6 +1193,24 @@ test('bydateStaleAt: 서버가 받아 둔 것을 줬을 때만 한국 시각으�
   assert.equal(f({ fetched_at: '2026-12-14T03:50:54.282Z' }), ''); assert.equal(f(null), '');
 });
 
+await (async () => {   // 서버 코드(Deno)에서 함수 하나만 떼어 타입을 지우고 가짜 저장소·가짜 Meta로 돌린다
+  const { stripTypeScriptTypes } = await import('node:module');
+  const ts = fs.readFileSync(new URL('supabase/functions/meta-ads/index.ts', root), 'utf8'), at = ts.indexOf('async function testadsGuarded');
+  const body = stripTypeScriptTypes(ts.slice(at, ts.indexOf('\n}\n', at) + 3));
+  const run = async (cache, meta) => { const calls = [], fresh = new Set(Object.keys(cache)), limit = e => e.code === 4;
+    const f = new Function('cacheGet', 'cacheGetAny', 'cacheSet', 'fetchTestads', 'isRateLimit', 'addDays', 'TESTADS_PAUSE_MS', body + '; return testadsGuarded;')(
+      async k => fresh.has(k) ? cache[k] : null, async k => cache[k] ?? null, async (k, v) => { cache[k] = v; fresh.add(k); }, async () => { calls.push(1); return meta(); }, limit, () => '2026-12-14', 1);
+    let r, err; try { r = await f({}, 'test', '2026-12-15'); } catch (e) { err = e; } return { r, err, calls: calls.length, cache }; };
+  const no = () => { throw Object.assign(new Error('Meta API 403: Application request limit reached'), { code: 4 }); }, Y = 'meta:testads:test:2026-12-14', T = 'meta:testads:test:2026-12-15', P = 'meta:testads:pause:test';
+  let x = await run({}, () => ({ ads: [1] })); assert.deepEqual(x.r, { body: { ads: [1] } }); assert.deepEqual(x.cache[T], { ads: [1] });                     // 정상 — 오늘 키에 저장
+  x = await run({ [Y]: { ads: ['y'] } }, no); assert.deepEqual(x.r.body, { ads: ['y'] }); assert.match(x.r.stale, /^4 Meta API 403/); assert.ok(x.cache[P]); assert.equal(x.cache[T], undefined);   // 거절 — 어제 것 + 쉼 기록, 오늘 키는 안 건드림
+  x = await run({ [Y]: { ads: ['y'] }, [T]: { ads: ['t'] } }, no); assert.deepEqual(x.r.body, { ads: ['t'] });                                                  // 오늘 받아 둔 게 있으면 그것 먼저
+  x = await run({ [Y]: { ads: ['y'] }, [P]: { error: 'e' } }, () => ({ ads: [1] })); assert.equal(x.calls, 0); assert.deepEqual(x.r, { body: { ads: ['y'] }, stale: 'e' });   // 쉬는 동안엔 Meta를 안 부름
+  x = await run({}, no); assert.equal(x.err.code, 4); assert.equal(x.cache[P], undefined);                                                                       // 받아 둔 게 없으면 예전처럼 전체 대기로
+  x = await run({ [Y]: { ads: ['y'] } }, () => { throw Object.assign(new Error('Meta API 400: Service temporarily unavailable'), { code: 2 }); }); assert.equal(x.err.code, 2); assert.equal(x.cache[P], undefined);   // 한도 오류가 아니면 그대로 던짐(staleOr가 처리)
+  n++; console.log('  ✓ testadsGuarded(12/15): 테스트 소재 조회가 한도로 거절되면 받아 둔 결과 + 그 조회만 30분 쉼 — 전체 한도 대기는 안 건다');
+})();
+
 console.log(`\n모두 통과 (${n}개)`);
 
 function loadSource() {
