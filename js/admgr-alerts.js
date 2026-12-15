@@ -559,7 +559,7 @@ function admgrAdjModal() {
       <div>후보 세트 지출 합 — 7일 ${admgrW(Math.round(R.filter(x => ['off', 'half', 'back', 'up'].includes(x.act)).reduce((a, x) => a + x.sp7, 0)))} · 3일 ${admgrW(Math.round(R.filter(x => ['off', 'half', 'back', 'up'].includes(x.act)).reduce((a, x) => a + x.sp3, 0)))}</div>
       <div>대상 세트 일예산 ${admgrW(S.a)} → ${admgrW(S.b)} · 켜진 일예산 전체 ${admgrW(B.total)} → 약 ${admgrW(B.total - S.a + S.b)}${dow === 5 || dow === 6 ? ' · 금·토요일엔 증액 후보를 내지 않아요' : ''}</div></div>
     ${admgrCkAllHtml()}
-    <div class="table-wrap m-rows-wrap" style="max-height:62vh;overflow:auto;" onchange="admgrAdjSync()"><table class="m-rows" style="font-size:.74rem;width:100%;"><thead><tr><th></th><th style="text-align:left;">세트</th><th>7일 ROAS<br><small style="font-weight:600;color:#9ca3af;">지출 · 구매 · 구매당</small></th><th>3일 ROAS<br><small style="font-weight:600;color:#9ca3af;">지출 · 구매 · 구매당</small></th><th>일예산</th><th>결과</th><th></th></tr></thead>
+    <div class="table-wrap m-rows-wrap" style="max-height:62vh;overflow:auto;" onchange="admgrAdjSync()" onclick="admgrCkShift(event)"><table class="m-rows" style="font-size:.74rem;width:100%;"><thead><tr><th></th><th style="text-align:left;">세트</th><th>7일 ROAS<br><small style="font-weight:600;color:#9ca3af;">지출 · 구매 · 구매당</small></th><th>3일 ROAS<br><small style="font-weight:600;color:#9ca3af;">지출 · 구매 · 구매당</small></th><th>일예산</th><th>결과</th><th></th></tr></thead>
       <tbody>${sec('off', 'OFF', '#b91c1c')}${sec('half', '절반으로', '#b45309')}${sec('back', '원복 (상품 회복)', '#2563eb')}${sec('up', '증액', '#15803d')}${hold()}</tbody></table>${info('hold', '오늘 구매 기준 건수↑ — OFF·절반 내일 다시')}${info('watch', '유지 (7일 ROAS 450~900%)')}${info('cool', '감액 뒤 대기 (3일)')}</div>
     <div class="m-foot" style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="btn-ghost" onclick="closeModal('admgr-budget-modal')">닫기</button><button class="btn-analyze" onclick="admgrAdjApply()">체크한 것 임시 저장에 넣기</button></div>`;
   admgrAbmWide();
@@ -573,6 +573,14 @@ function admgrAdjSync() {
   const L = admgrAdjCks(), n = document.querySelectorAll('#abm-body .m-ck:checked').length, all = $('adj-all'), c = L.filter(e => e.checked).length;
   if (all) { all.checked = L.length > 0 && c === L.length; all.indeterminate = c > 0 && c < L.length; all.disabled = !L.length; }
   if ($('adj-n')) $('adj-n').textContent = `${n}개 선택`;
+}
+/* Shift+클릭 — 직전에 누른 체크박스부터 이 체크박스까지 같은 상태로 (2026-12-15). 전체 선택과 같게 data-skip 줄(이미 임시 저장·겹침·실판매 약함)은 사이에 있어도 안 건드린다. 직전 줄은 id로 기억 — 창을 다시 그려도 이어짐 */
+let admgrCkLast = null;
+function admgrCkShift(ev, L = [...document.querySelectorAll('#abm-body .m-ck')]) {
+  const t = ev.target; if (!t || !t.classList || !t.classList.contains('m-ck')) return;
+  const a = L.findIndex(e => e.dataset.id === admgrCkLast), b = L.indexOf(t);
+  if (ev.shiftKey && a >= 0 && b >= 0) L.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(e => { if (!('skip' in e.dataset)) e.checked = t.checked; });
+  admgrCkLast = t.dataset.id; admgrAdjSync();
 }
 function admgrAdjRedraw(modal = admgrAdjModal) {   // 줄 끝 [절반]·[OFF]로 창을 다시 그릴 때 체크와 스크롤 위치를 그대로 둔다 (2026-11-18 — 누를 때마다 체크가 처음 상태로 돌아가던 것). modal = 다시 그릴 창
   const ck = new Set([...document.querySelectorAll('#abm-body .m-ck:checked')].map(e => e.dataset.id)), w = document.querySelector('#abm-body .table-wrap'), top = w ? w.scrollTop : 0;
@@ -690,7 +698,7 @@ function admgrTestOffModal() {
   const hold = T.hold.length ? `<details style="margin-top:8px;"><summary style="cursor:pointer;font-size:.74rem;color:#6b7280;">주말 보류 ${T.hold.length}개 — 월요일에 판정 (손대지 않음)</summary>${T.hold.map(x => `<div style="font-size:.72rem;color:#6b7280;padding:2px 0;">${esc(admgrBase(x.s.name))} — 지출 ${man(x.sp)} · ${x.p}건 · ROAS ${P(x.roas)}</div>`).join('')}</details>` : '';
   $('abm-title').textContent = `테스트 OFF 후보 — ${fmtMD(todayStr(0))}`; $('abm-sub').style.display = 'none';
   $('abm-body').innerHTML = `<div style="font-size:.74rem;color:#4b5563;line-height:1.6;">${admgrRuleFold(`테스트 소재 탭의 <b>OFF 추천</b>과 같은 기준이에요: 시작 D+${J.days}부터 · 구매 0인데 ${man(J.spend)} 넘게 썼거나 누적 ROAS ${P(ADMGR_ROAS.off)} 미만. 금·토·일엔 ${P(ADMGR_ROAS.off)} 미만 OFF를 월요일로 미뤄요(구매 0은 주말에도 후보). 세트 안에서 도는 소재가 전부 OFF 추천일 때만 올라와요. 상품별로 묶어 <b>상품 합계</b>를 같이 보여줘요 — 세트 하나가 ${man(J.spend)} 쓴 시점의 성적은 그 뒤와 잘 안 맞아서, 상품 전체가 나쁜지 같이 보고 고르세요(합계 ${man(ADMGR_TESTOFF.prodSpend)}↑ · ${P(ADMGR_TESTOFF.prodRoas)} 미만이면 '상품 전체 부진'). 예산 조정 후보에 이미 OFF로 뜬 세트는 여기서 뺐어요${T.dup ? `(${T.dup}개)` : ''}. 체크는 처음엔 전부 풀려 있어요 — 체크한 세트만 끄기로 임시 저장하고, 상단 <b>[게시]</b>를 눌러야 Meta에 반영돼요.`)}</div>
-    ${T.off.length ? `${can ? admgrCkAllHtml() : ''}<div class="table-wrap m-rows-wrap" style="max-height:62vh;overflow:auto;" onchange="admgrAdjSync()"><table class="m-rows" style="font-size:.74rem;width:100%;"><thead><tr><th></th><th style="text-align:left;">세트</th><th>누적 ROAS<br><small style="font-weight:600;color:#9ca3af;">지출 · 구매</small></th><th>시작</th><th>일예산</th><th>결과</th></tr></thead><tbody>${groups.map(sec).join('')}</tbody></table>${hold}</div>`
+    ${T.off.length ? `${can ? admgrCkAllHtml() : ''}<div class="table-wrap m-rows-wrap" style="max-height:62vh;overflow:auto;" onchange="admgrAdjSync()" onclick="admgrCkShift(event)"><table class="m-rows" style="font-size:.74rem;width:100%;"><thead><tr><th></th><th style="text-align:left;">세트</th><th>누적 ROAS<br><small style="font-weight:600;color:#9ca3af;">지출 · 구매</small></th><th>시작</th><th>일예산</th><th>결과</th></tr></thead><tbody>${groups.map(sec).join('')}</tbody></table>${hold}</div>`
       : `<div class="empty-state" style="padding:24px 0;"><p>지금은 OFF 후보가 없어요</p></div>${hold}`}
     <div class="m-foot" style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="btn-ghost" onclick="closeModal('admgr-budget-modal')">닫기</button>${can && T.off.length ? `<button class="btn-analyze" onclick="admgrTestOffApply()">체크한 세트 끄기로 임시 저장</button>` : ''}</div>`;
   admgrAbmWide();

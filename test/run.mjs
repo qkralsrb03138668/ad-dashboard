@@ -1235,6 +1235,15 @@ test('admgrPick(12/15): Shift+클릭은 직전에 고른 줄부터 이 줄까지
   f(sel, 'a', { shiftKey: true }); assert.deepEqual([...sel].sort(), ['a', 'b', 'c']);        // 위로 범위
   A._pickAt = 'zz'; f(sel, 'e', { shiftKey: true }); assert.deepEqual([...sel].sort(), ['a', 'b', 'c', 'e']);   // 직전 줄이 화면에 없으면 한 줄만
 });
+test('admgrCkShift(12/15): 후보 창 Shift+클릭 — 직전 체크박스부터 같은 상태로, data-skip 줄은 그대로', () => {
+  const f = g('admgrCkShift'), mk = (id, skip) => ({ dataset: skip ? { id, skip: '1' } : { id }, checked: false, classList: { contains: c => c === 'm-ck' } });
+  const L = ['a', 'b', 'c', 'd', 'e'].map(id => mk(id, id === 'c')), on = () => L.filter(e => e.checked).map(e => e.dataset.id).join('');
+  L[0].checked = true; f({ target: L[0] }, L); assert.equal(on(), 'a');
+  L[4].checked = true; f({ target: L[4], shiftKey: true }, L); assert.equal(on(), 'abde');     // c는 data-skip이라 빠짐
+  L[1].checked = false; f({ target: L[1], shiftKey: true }, L); assert.equal(on(), 'a');       // 푼 줄을 Shift+클릭 = e~b 해제
+  L[3].checked = true; f({ target: L[3] }, L); assert.equal(on(), 'ad');                       // Shift 없으면 한 줄
+  f({ target: { classList: { contains: () => false }, dataset: {} }, shiftKey: true }, L); assert.equal(on(), 'ad');   // 체크박스가 아닌 곳 클릭은 무시
+});
 console.log(`\n모두 통과 (${n}개)`);
 
 function loadSource() {
