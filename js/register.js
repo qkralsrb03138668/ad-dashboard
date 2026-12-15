@@ -120,6 +120,7 @@ function regMatch(fileName) {
   return { core, cands, pick, why, multi: exact.length > 1 };
 }
 async function regAddFiles(list) {
+  list = [...list];   // 먼저 복사 — 클릭으로 고른 파일은 onchange가 곧바로 input을 비워(this.value='') 아래 await 뒤엔 빈 목록이 되던 것 (2026-12-15: 끌어놓기만 되고 클릭 추가는 안 됨)
   try { await regLoadRefs(); if (reg.preset && !reg.list) await regRefresh(); } catch (e) { toast('상품 목록 불러오기 실패: ' + e.message); return; }
   for (const f of list) {
     const isVideo = /^video\//.test(f.type) || /\.(mp4|mov|m4v)$/i.test(f.name);
