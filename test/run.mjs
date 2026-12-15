@@ -1227,6 +1227,14 @@ await (async () => {   // 굳은 세트 가르기 (2026-12-15 · 10일) — 서�
   n++; console.log('  ✓ testadsFrozenSets(12/15): 꺼져 있고 소재 전부의 지출이 10일 전과 같은 세트만 보관된 숫자 사용 — 하나라도 다르거나 기록이 없으면 새로 묻는다');
 })();
 
+test('admgrPick(12/15): Shift+클릭은 직전에 고른 줄부터 이 줄까지, 누른 줄이 바뀌는 상태로', () => {
+  const f = g('admgrPick'), A = g('admgr'), sel = new Set(); A._dispIds = ['a', 'b', 'c', 'd', 'e']; A._pickAt = null;
+  f(sel, 'b'); assert.deepEqual([...sel], ['b']);                                   // 그냥 클릭 = 한 줄
+  f(sel, 'e', { shiftKey: true }); assert.deepEqual([...sel].sort(), ['b', 'c', 'd', 'e']);   // 아래로 범위
+  f(sel, 'c', { shiftKey: true }); assert.deepEqual([...sel], ['b']);               // 켜진 줄을 Shift+클릭 = e~c 해제
+  f(sel, 'a', { shiftKey: true }); assert.deepEqual([...sel].sort(), ['a', 'b', 'c']);        // 위로 범위
+  A._pickAt = 'zz'; f(sel, 'e', { shiftKey: true }); assert.deepEqual([...sel].sort(), ['a', 'b', 'c', 'e']);   // 직전 줄이 화면에 없으면 한 줄만
+});
 console.log(`\n모두 통과 (${n}개)`);
 
 function loadSource() {

@@ -332,12 +332,19 @@ function admgrPruneSel() {
   const ok = new Set(sets.filter(s => admgr.selCamps.has(s._campId)).map(s => s.id));
   for (const id of [...admgr.selSets]) if (!ok.has(id)) admgr.selSets.delete(id);
 }
-function admgrToggleCamp(id) {
-  if (admgr.selCamps.has(id)) admgr.selCamps.delete(id); else admgr.selCamps.add(id);
+/* Shift+클릭 — 직전에 고른 줄부터 이 줄까지 한 번에 (2026-12-15). 범위는 지금 표에 보이는 순서(admgr._dispIds), 상태는 누른 줄이 바뀌는 쪽으로 통일 */
+function admgrPick(sel, id, ev) {
+  const ids = admgr._dispIds || [], on = !sel.has(id), a = ids.indexOf(admgr._pickAt), b = ids.indexOf(id);
+  const range = ev && ev.shiftKey && a >= 0 && b >= 0 ? ids.slice(Math.min(a, b), Math.max(a, b) + 1) : [id];
+  range.forEach(x => on ? sel.add(x) : sel.delete(x));
+  admgr._pickAt = id;
+}
+function admgrToggleCamp(id, ev) {
+  admgrPick(admgr.selCamps, id, ev);
   admgrPruneSel(); renderAdmgr(true);
 }
-function admgrToggleSet(id) {
-  if (admgr.selSets.has(id)) admgr.selSets.delete(id); else admgr.selSets.add(id);
+function admgrToggleSet(id, ev) {
+  admgrPick(admgr.selSets, id, ev);
   renderAdmgr(true);
 }
 function admgrDrill(kind, id) {
@@ -345,8 +352,8 @@ function admgrDrill(kind, id) {
   else { admgr.selSets = new Set([id]); admgr.view = 'ad'; }
   renderAdmgr();
 }
-function admgrToggleAd(id) {
-  if (admgr.selAds.has(id)) admgr.selAds.delete(id); else admgr.selAds.add(id);
+function admgrToggleAd(id, ev) {
+  admgrPick(admgr.selAds, id, ev);
   renderAdmgr(true);
 }
 function admgrClearSel() { admgr.selCamps.clear(); admgr.selSets.clear(); admgr.selAds.clear(); renderAdmgr(true); }
@@ -646,9 +653,9 @@ function renderAdmgrHier(R, setsInSel, adsInSel, cfg) {
       <thead><tr><th class="cb"><input type="checkbox" ${vis.length && vis.every(r => (isCamp ? admgr.selCamps : admgr.selSets).has(r.id)) ? 'checked' : ''} onclick="admgrSelAllDisp()" title="표시된 ${VIEW_LABEL} 전체 선택/해제" /></th><th class="l tg" title="켜기/끄기 — 클릭하면 임시 저장, 상단 '게시'로 반영">켜짐</th>${admgrTh('name', VIEW_LABEL, 'l')}${admgrTh('budget', '예산', 'm-hide')}${showChg ? '<th class="l m-hide" title="오늘 예산 변경 (Meta 활동 로그)">최근 변경</th>' : ''}
         ${admgrTh('spend', '지출')}${admgrTh('purch', '구매')}${admgrTh('p7d', '7일', '', '어제까지 최근 7일 — 구매 · 구매당 비용 · 지출 · ROAS (기본값: 클릭 7일 + 조회 1일) · 위에서 고른 기간과 무관 · 클릭하면 구매 순 정렬')}${admgrTh('p3d', '3일', '', '어제까지 최근 3일 — 구매 · 구매당 비용 · 지출 · ROAS (기본값: 클릭 7일 + 조회 1일) · 위에서 고른 기간과 무관 · 클릭하면 구매 순 정렬')}${admgrTh('cpa', '구매당 비용', 'm-hide')}${admgrTh('value', '전환값', 'm-hide')}${admgrTh('roas', 'ROAS')}${admgrTh('purch1', '구매(클릭7일)')}${admgrTh('roas1', 'ROAS(클릭7일)')}${admgrTh('cpc', 'CPC', 'm-hide')}<th class="xp"></th></tr></thead>
       <tbody>${vis.map(r => `
-        <tr class="ag-row ${(isCamp ? admgr.selCamps : admgr.selSets).has(r.id) ? 'sel' : ''}" onclick="admgrRowClick(event,'${isCamp ? 'camp' : 'set'}','${r.id}')" title="행을 클릭하면 선택/해제">
+        <tr class="ag-row ${(isCamp ? admgr.selCamps : admgr.selSets).has(r.id) ? 'sel' : ''}" onclick="admgrRowClick(event,'${isCamp ? 'camp' : 'set'}','${r.id}')" onmousedown="if(event.shiftKey)event.preventDefault()" title="행을 클릭하면 선택/해제 · Shift+클릭하면 직전에 고른 줄부터 여기까지 한 번에">
           <td class="cb"><input type="checkbox" ${(isCamp ? admgr.selCamps : admgr.selSets).has(r.id) ? 'checked' : ''}
-               onclick="event.stopPropagation();${isCamp ? 'admgrToggleCamp' : 'admgrToggleSet'}('${r.id}')" /></td>
+               onclick="event.stopPropagation();${isCamp ? 'admgrToggleCamp' : 'admgrToggleSet'}('${r.id}',event)" title="Shift+클릭하면 직전에 고른 줄부터 여기까지 한 번에" /></td>
           <td class="l tg">${admgrOnOff(r, isCamp ? 'campaign' : 'adset')}</td>
           <td class="name-cell" title="${esc(r.name || '')}${!isCamp ? ' · ' + esc(r._campName || '') : ''}">
             <b>${esc(admgrBase(r.name))}</b>${admgrViewBadge(r)}${admgrFastBadge(r)}${admgrMarkBadges(r.name)}<button class="btn-ghost row-act"
@@ -675,7 +682,7 @@ function renderAdmgrHier(R, setsInSel, adsInSel, cfg) {
         ${admgrTh('purch', '구매')}${admgrTh('p7d', '7일', '', '어제까지 최근 7일 — 구매 · 구매당 비용 · 지출 · ROAS (기본값: 클릭 7일 + 조회 1일) · 위에서 고른 기간과 무관 · 클릭하면 구매 순 정렬')}${admgrTh('p3d', '3일', '', '어제까지 최근 3일 — 구매 · 구매당 비용 · 지출 · ROAS (기본값: 클릭 7일 + 조회 1일) · 위에서 고른 기간과 무관 · 클릭하면 구매 순 정렬')}${admgrTh('cpa', '구매당 비용', 'm-hide')}${admgrTh('value', '전환값', 'm-hide')}${admgrTh('roas', 'ROAS')}${admgrTh('purch1', '구매(클릭7일)')}${admgrTh('roas1', 'ROAS(클릭7일)')}${admgrTh('cpc', 'CPC', 'm-hide')}<th class="xp"></th></tr></thead>
       <tbody>${vis.map(r => `
         <tr onclick="showMetaPreview('${r.id}')" style="cursor:pointer;" title="클릭 → 소재 미리보기" class="${admgr.selAds.has(r.id) ? 'sel' : ''}">
-          <td class="cb" onclick="event.stopPropagation()"><input type="checkbox" ${admgr.selAds.has(r.id) ? 'checked' : ''} onclick="admgrToggleAd('${r.id}')" title="복사할 광고 선택" /></td>
+          <td class="cb" onclick="event.stopPropagation()"><input type="checkbox" ${admgr.selAds.has(r.id) ? 'checked' : ''} onclick="admgrToggleAd('${r.id}',event)" title="복사할 광고 선택 · Shift+클릭하면 직전에 고른 줄부터 여기까지 한 번에" /></td>
           <td class="l tg" onclick="event.stopPropagation()">${admgrOnOff(r, 'ad')}</td>
           <td class="name-cell" title="${esc(r.name || '')} · ${esc(r._setName || '')}">
             <b>${esc(r.name || '(이름 없음)')}</b>${admgrViewBadge(r)}<div class="ag-sub">${admgrStBadge(r.status)}${r._setName ? ` · ${esc(admgrBase(r._setName))}` : ''}${admgrMarkBadges(r._setName)}</div></td>
@@ -1270,8 +1277,8 @@ async function admgrMarkerSync() {
 }
 function admgrRowClick(ev, kind, id) {
   if (ev.target.closest('button, a, input, select, label, .mtg, .ag-chev, td [onclick]')) return;   // tr 자신의 onclick은 제외 대상이 아님
-  if (window.getSelection && String(window.getSelection()).length) return;   // 글자 드래그 복사 중이면 무시
-  (kind === 'camp' ? admgrToggleCamp : admgrToggleSet)(id);
+  if (!ev.shiftKey && window.getSelection && String(window.getSelection()).length) return;   // 글자 드래그 복사 중이면 무시
+  (kind === 'camp' ? admgrToggleCamp : admgrToggleSet)(id, ev);
 }
 function admgrRowToggle(btn) {
   const d = btn.closest('tr').nextElementSibling;
