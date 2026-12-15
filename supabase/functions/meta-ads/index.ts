@@ -462,13 +462,31 @@ async function dbUpsert(table: string, onConflict: string, rows: Record<string, 
 // (2026-09-17) 예전엔 계정 전체 세트를 훑어(graphGetAll 6페이지=3000개 한도) 이름순 상위 200개만 썼다 — 세트가 3000개를 넘어서면서
 //   ACTIVE 테스트 세트가 200개 한도에 밀려 누락되는 사고가 실사고로 확인돼, Meta 쪽에서부터 이름에 kw가 들어간 세트만 걸러 받고
 //   (계정 전체를 안 훑음), ACTIVE 우선·최신순으로 정렬해 안전 상한에 걸려도 ACTIVE가 가장 늦게 잘리게 한다.
+/* 굳은 세트는 Meta에 다시 안 묻는다 (2026-12-15 사용자 확정: 10일): 테스트 세트 1,387개의 2024년부터 누적 성과를 매번 통째로 물어 Meta가 request limit으로 거절했다.
+   꺼져 있고 지출이 멈춘 지 10일 넘은 세트의 숫자는 더 안 바뀐다 — 10/27~12/15 기록에서 지출이 멈춘 소재 687개 전부 멈춘 뒤 7일 안에 구매·매출이 굳었다(클릭 후 7일 기여, 5일 안 99.9% · .insight-tmp/off-stable.mjs).
+   굳은 세트 = 지금 ACTIVE가 아니고, 최근 10일 안에 손댄 적(updated_time)이 없고, 보관된 소재(test_ad_snap)가 있고, 그 소재 전부의 누적 지출이 10~13일 전 기록(test_ad_day)과 같다. 하나라도 기록이 없거나 다르면 새로 묻는다.
+   다시 켜면 ACTIVE라 바로 새로 묻는 쪽으로 돌아온다. 굳은 세트의 소재는 보관된 숫자 그대로 내보내고 일별 기록(주간 리포트 기준선)은 하루 한 번 그 숫자로 이어 적는다.
+   ponytail: 꺼진 세트에 소재를 새로 넣기만 하고 안 켜면 그 소재는 안 보인다(켜면 보임). 굳은 세트의 소재 이름을 바꿔도 반영 안 됨 */
+const TESTADS_FREEZE_DAYS = 10;
+function testadsFrozenSets(sets: { id: string; active: boolean }[], snaps: Record<string, unknown>[], old: Record<string, number>): Set<string> {
+  const bySet = new Map<string, Record<string, unknown>[]>();
+  for (const r of snaps) { const k = String(r.adset_id ?? ""); (bySet.get(k) ?? bySet.set(k, []).get(k)!).push(r); }
+  return new Set(sets.filter((t) => { const a = bySet.get(t.id);
+    return !t.active && !!a?.length && a.every((r) => { const o = old[String(r.ad_id)]; return typeof o === "number" && Math.abs(o - Number(r.spend ?? 0)) <= 1; }); }).map((t) => t.id));
+}
+async function dbAll(q: string, max = 20000): Promise<Record<string, unknown>[]> {   // PostgREST 기본 1,000행 한도 → 페이지로
+  const out: Record<string, unknown>[] = [];
+  for (let off = 0; off < max; off += 1000) { const r = await dbRest(`${q}&limit=1000&offset=${off}`); if (!r.ok) break; const p = await r.json() as Record<string, unknown>[]; out.push(...p); if (p.length < 1000) break; }
+  return out;
+}
+
 async function fetchTestads(c: Creds, kw: string, today: string) {
   const kwRe = new RegExp(kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
   // Meta CONTAIN으로 이름에 kw가 들어간 세트만 미리 걸러 받는다 (대소문자 구분 여부는 불명확 — 최종 판정은 kwRe가 그대로 맡는다)
   const nameFilter = JSON.stringify([{ field: "name", operator: "CONTAIN", value: kw }]);
   const allSets = await graphGetAll(
     `${c.account}/adsets`,
-    { fields: "id,name,effective_status,created_time", filtering: nameFilter, limit: "500" },
+    { fields: "id,name,effective_status,created_time,updated_time", filtering: nameFilter, limit: "500" },   // updated_time: 최근에 손댄 세트는 굳은 것으로 안 본다 (2026-12-15)
     c.token,
     20,   // 500×20=10,000개까지 페이지 — 테스트 이름 세트가 안전 상한보다 많아도 정렬 전에 다 모은다
   );
@@ -480,13 +498,35 @@ async function fetchTestads(c: Creds, kw: string, today: string) {
     if (aActive !== bActive) return aActive - bActive;
     return String(b.created_time ?? "").localeCompare(String(a.created_time ?? ""));
   });
-  const SAFE_MAX = 1500;   // 폭주 방지용 안전 상한 (정상 운영에서는 안 걸릴 정도로 넉넉히) — 2026-09-17
-  const boundedSets = testSets.slice(0, SAFE_MAX);
-  const setName = new Map(boundedSets.map((r) => [String(r.id), String(r.name ?? "")]));
-  const setIds = [...setName.keys()];
-  if (!setIds.length) {
+  if (!testSets.length) {
     return { fetched_at: new Date().toISOString(), until: today, adset_count: 0, truncated: false, ads: [] };
   }
+  // 굳은 세트 가르기 — 보관분을 못 읽으면 snaps가 비어 전부 새로 묻는다(예전 동작)
+  let snaps: Record<string, unknown>[] = [], frozen = new Set<string>();
+  try {
+    const cutoff = new Date(Date.now() - 60 * 86400_000).toISOString();
+    snaps = await dbAll(`test_ad_snap?last_seen=gte.${encodeURIComponent(cutoff)}&select=*&order=ad_id.asc`);
+    const ok = `meta:testads:old:${today}`;   // 소재별 10~13일 전 누적 지출 — 하루 한 번만 만든다
+    let old = await cacheGet(ok, 86400_000) as Record<string, number> | null; const firstToday = !old;
+    if (!old) {
+      old = {};
+      for (const r of await dbAll(`test_ad_day?select=ad_id,day,spend&day=gte.${addDays(today, -TESTADS_FREEZE_DAYS - 3)}&day=lte.${addDays(today, -TESTADS_FREEZE_DAYS)}&order=day.asc,ad_id.asc`)) old[String(r.ad_id)] = num(r.spend);
+      if (Object.keys(old).length) await cacheSet(ok, old);
+    }
+    /* 최근 10일 안에 손댄 세트(켜고 끄기·예산 등 → updated_time)도 새로 묻는다 — 잠깐 켰다 끈 사이에 아무도 화면을 안 열었으면 그때 쓴 돈을 놓치기 때문. 시각을 못 읽으면 새로 묻는 쪽 */
+    const touched = (r: Record<string, unknown>) => { const t = Date.parse(String(r.updated_time ?? "")); return !(t < Date.now() - TESTADS_FREEZE_DAYS * 86400_000); };
+    frozen = testadsFrozenSets(testSets.map((r) => ({ id: String(r.id), active: r.effective_status === "ACTIVE" || touched(r) })), snaps, old);
+    if (firstToday && frozen.size) {   // 굳은 소재의 오늘 일별 기록·보관 기한(last_seen)은 하루 한 번 보관된 숫자로 이어 적는다
+      const fz = snaps.filter((r) => frozen.has(String(r.adset_id ?? ""))), now = new Date().toISOString();
+      await dbUpsert("test_ad_day", "ad_id,day", fz.map((r) => ({ ad_id: String(r.ad_id), day: today, spend: num(r.spend), purchases: num(r.purchases), value: num(r.value),
+        status: String(r.status ?? ""), effective_status: String(r.effective_status ?? ""), snap_at: now })));
+      await dbUpsert("test_ad_snap", "ad_id", fz.map((r) => ({ ad_id: String(r.ad_id), last_seen: now })));
+    }
+  } catch { frozen = new Set(); }
+  const SAFE_MAX = 1500;   // 폭주 방지용 안전 상한 (정상 운영에서는 안 걸릴 정도로 넉넉히) — 2026-09-17. 새로 묻는 세트에만 건다 (2026-12-15)
+  const freshSets = testSets.filter((r) => !frozen.has(String(r.id))), boundedSets = freshSets.slice(0, SAFE_MAX);
+  const setName = new Map(testSets.map((r) => [String(r.id), String(r.name ?? "")]));   // 이름은 굳은 세트 것도
+  const setIds = boundedSets.map((r) => String(r.id));
 
   const idChunks = chunk(setIds, 150);   // IN 필터 값 개수·URL 길이 방어 — 청크별로 나눠 호출 (2026-09-17)
   const insParams = {
@@ -497,7 +537,8 @@ async function fetchTestads(c: Creds, kw: string, today: string) {
     limit: "500",
   };
   // 청크마다 동시 3개까지만 실행 (2026-09-17)
-  const [adRows, insRows] = await Promise.all([
+  const none: Record<string, unknown>[] = [];
+  const [adRows, insRows] = !setIds.length ? [none, none] : await Promise.all([
     poolMap(idChunks, 3, (ids) =>
       graphGetAll(`${c.account}/ads`, {
         fields: "id,name,status,effective_status,created_time,adset_id",
@@ -516,8 +557,9 @@ async function fetchTestads(c: Creds, kw: string, today: string) {
       }),
   ]);
 
+  const freshIds = new Set(setIds);
   const metric = new Map(insRows
-    .filter((r) => setName.has(String(r.adset_id ?? "")))
+    .filter((r) => freshIds.has(String(r.adset_id ?? "")))
     .map((r) => [String(r.ad_id ?? ""), r]));
   const regDate = (ct: string) => {
     const d = new Date(ct);
@@ -548,6 +590,16 @@ async function fetchTestads(c: Creds, kw: string, today: string) {
     };
   });
 
+  const ofSnap = (s: Record<string, unknown>) => ({
+    id: String(s.ad_id), name: String(s.name ?? ""),
+    adset_id: String(s.adset_id ?? ""), adset_name: String(s.adset_name ?? ""),
+    status: String(s.status ?? ""), effective_status: String(s.effective_status ?? ""),
+    created_time: "", reg_date: String(s.reg_date ?? ""),
+    spend: num(s.spend), purchases: num(s.purchases), value: num(s.value),
+    // 퍼널 — funnel_at 없는 옛 보관분은 필드를 아예 안 넣어 클라이언트가 '퍼널 데이터 없음'으로 구분
+    ...(s.funnel_at ? { imp: num(s.imp), reach: num(s.reach), freq: num(s.freq), clicks: num(s.clicks), v3: num(s.v3), thru: num(s.thru), lpv: num(s.lpv), atc: num(s.atc) } : {}),
+  });
+  const frozenAds = snaps.filter((s) => frozen.has(String(s.adset_id ?? ""))).map((s) => ({ ...ofSnap(s), adset_name: setName.get(String(s.adset_id ?? "")) ?? String(s.adset_name ?? "") }));
   let goneAds: Record<string, unknown>[] = [];
   try {
     if (ads.length) {
@@ -562,30 +614,19 @@ async function fetchTestads(c: Creds, kw: string, today: string) {
       await dbUpsert("test_ad_day", "ad_id,day", ads.map((a) => ({ ad_id: a.id, day: today, spend: a.spend, purchases: a.purchases, value: a.value,
         status: a.status, effective_status: a.effective_status, snap_at: new Date().toISOString() })));
     }
-    const cutoff = new Date(Date.now() - 60 * 86400_000).toISOString();
-    const res2 = await dbRest(`test_ad_snap?last_seen=gte.${encodeURIComponent(cutoff)}&select=*`);
-    const snaps = res2.ok ? (await res2.json()) as Record<string, unknown>[] : [];
-    const liveIds = new Set(ads.map((a) => a.id));
+    const liveIds = new Set([...ads.map((a) => a.id), ...frozenAds.map((a) => a.id)]);
     goneAds = snaps
       .filter((s) => !liveIds.has(String(s.ad_id)))
-      .map((s) => ({
-        id: String(s.ad_id), name: String(s.name ?? ""),
-        adset_id: String(s.adset_id ?? ""), adset_name: String(s.adset_name ?? ""),
-        status: String(s.status ?? ""), effective_status: String(s.effective_status ?? ""),
-        created_time: "", reg_date: String(s.reg_date ?? ""),
-        spend: num(s.spend), purchases: num(s.purchases), value: num(s.value),
-        // 퍼널 — funnel_at 없는 옛 보관분은 필드를 아예 안 넣어 클라이언트가 '퍼널 데이터 없음'으로 구분
-        ...(s.funnel_at ? { imp: num(s.imp), reach: num(s.reach), freq: num(s.freq), clicks: num(s.clicks), v3: num(s.v3), thru: num(s.thru), lpv: num(s.lpv), atc: num(s.atc) } : {}),
-        gone: true, gone_since: String(s.last_seen ?? ""),
-      }));
+      .map((s) => ({ ...ofSnap(s), gone: true, gone_since: String(s.last_seen ?? "") }));
   } catch { /* 보관 실패해도 본 목록은 정상 반환 */ }
 
   const body = {
     fetched_at: new Date().toISOString(),
     until: today,
-    adset_count: setIds.length,
-    truncated: testSets.length > boundedSets.length,   // 안전 상한(1500)에 걸렸을 때만 true (2026-09-17)
-    ads: [...ads, ...goneAds],
+    adset_count: testSets.length,
+    fresh_sets: setIds.length, frozen_sets: frozen.size,   // 새로 물은 세트 · 보관된 숫자를 쓴 세트 (2026-12-15)
+    truncated: freshSets.length > boundedSets.length,   // 안전 상한(1500)에 걸렸을 때만 true (2026-09-17)
+    ads: [...ads, ...frozenAds, ...goneAds],
   };
   return body;
 }

@@ -1211,6 +1211,22 @@ await (async () => {   // 서버 코드(Deno)에서 함수 하나만 떼어 타�
   n++; console.log('  ✓ testadsGuarded(12/15): 테스트 소재 조회가 한도로 거절되면 받아 둔 결과 + 그 조회만 30분 쉼 — 전체 한도 대기는 안 건다');
 })();
 
+await (async () => {   // 굳은 세트 가르기 (2026-12-15 · 10일) — 서버 함수만 떼어 타입을 지우고 돌린다
+  const { stripTypeScriptTypes } = await import('node:module');
+  const ts = fs.readFileSync(new URL('supabase/functions/meta-ads/index.ts', root), 'utf8'), at = ts.indexOf('function testadsFrozenSets');
+  const f = new Function(stripTypeScriptTypes(ts.slice(at, ts.indexOf('\n}\n', at) + 3)) + '; return testadsFrozenSets;')();
+  const snaps = [{ ad_id: 'a1', adset_id: 's1', spend: 30000 }, { ad_id: 'a2', adset_id: 's1', spend: '1500.4' },   // s1: 둘 다 10일 전과 같음 → 굳음
+    { ad_id: 'b1', adset_id: 's2', spend: 30000 }, { ad_id: 'b2', adset_id: 's2', spend: 800 },                    // s2: b2가 그 뒤로 더 씀 → 새로
+    { ad_id: 'c1', adset_id: 's3', spend: 5000 },                                                                  // s3: 10일 전 기록 없음(새 소재) → 새로
+    { ad_id: 'd1', adset_id: 's4', spend: 5000 },                                                                  // s4: 숫자는 같지만 켜져 있음(또는 최근 손댐) → 새로
+    { ad_id: 'g1', adset_id: 'gone', spend: 1 }];                                                                  // 이름에서 test가 빠진 세트 — 목록에 없음
+  const old = { a1: 30000, a2: 1500, b1: 30000, b2: 500, d1: 5000, g1: 1 };
+  const sets = [{ id: 's1', active: false }, { id: 's2', active: false }, { id: 's3', active: false }, { id: 's4', active: true }, { id: 's5', active: false }];   // s5: 보관된 소재 없음 → 새로
+  assert.deepEqual([...f(sets, snaps, old)], ['s1']);
+  assert.deepEqual([...f(sets, [], old)], []); assert.deepEqual([...f(sets, snaps, {})], []);                     // 보관분·옛 기록을 못 읽으면 전부 새로(예전 동작)
+  n++; console.log('  ✓ testadsFrozenSets(12/15): 꺼져 있고 소재 전부의 지출이 10일 전과 같은 세트만 보관된 숫자 사용 — 하나라도 다르거나 기록이 없으면 새로 묻는다');
+})();
+
 console.log(`\n모두 통과 (${n}개)`);
 
 function loadSource() {
