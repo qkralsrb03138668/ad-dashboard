@@ -28,7 +28,7 @@ const admgr = {
      margins = 세트별 마진 수동 입력(id → 원), products = 카페24 상품(판매가·공급가) 캐시 */
   selAds: new Set(),
   customRange: lsGet('adc_admgr_range', null),   // 직접 지정 기간 {since, until} (2026-09-16)   // 광고 탭 선택 (복사용 — 2026-09-16)
-  judgeFilter: 'all', role: 'ops', margins: lsGet('adc_admgr_margin', {}), products: lsGet('adc_admgr_products2', null), productsLoading: false,   // products2: product_no 포함 (2026-09-12 순이익 등급용)
+  judgeFilter: 'all', role: 'ops', margins: lsGet('adc_admgr_margin', {}), products: lsGet('adc_admgr_products2', null), productsLoading: false, aliases: lsGet('adc_admgr_aliases', []),   // products2: product_no 포함 (2026-09-12 순이익 등급용)
 };
 const ADMGR_PRESETS = { today:'오늘', yesterday:'어제', last_7d:'최근 7일', last_30d:'최근 30일' };
 const ADMGR_OWN = ['test', 'offad', 'best', 'board'];   // 자체 컨트롤을 쓰는 탭 (기간 칩·'활성만' 숨김)
@@ -1384,11 +1384,15 @@ function admgrProdIdx() {   // 상품 인덱스 (긴 핵심명 먼저 → 부분
 }
 /* 받아 둔 상품 목록이 6시간 넘었으면 다시 받는다 (2026-12-16) — 전엔 브라우저에 한 번 저장되면 계속 그 목록만 써서, 그 뒤 나온 신상품 세트가 '연결 안 됨'으로 빠지고
    상품 보드 '광고 안 하는 판매 상위'에 "광고 있을 수도"로 나왔음. 실패하면 옛 목록을 그대로 쓰고 10분 뒤 다시 시도 */
-const admgrProdStale = (now = Date.now()) => !admgr.products || (now - (lsGet('adc_admgr_products2_at', 0) || 0) > 6 * 3600e3 && now - (admgr.productsTriedAt || 0) > 10 * 60e3);
+const admgrProdStale = (now = Date.now()) => !admgr.products || ((now - (lsGet('adc_admgr_products2_at', 0) || 0) > 6 * 3600e3 || lsGet('adc_admgr_aliases', null) == null) && now - (admgr.productsTriedAt || 0) > 10 * 60e3);   // 이름 기록(aliases)을 한 번도 안 받은 브라우저도 다시
 async function admgrLoadProducts() {
   admgr.productsLoading = true; admgr.productsTriedAt = Date.now();
   try {
-    const rows = (await perfApi({ action: 'products' })).rows || [];
+    // 소재 등록 때 저장된 '이름 → 상품' 기록도 같이 (2026-12-16) — 상품 보드가 상품명이 나중에 바뀐 세트를 잇는 데 쓴다. 못 받아도 상품 목록은 그대로 진행
+    const [prod, al] = await Promise.all([perfApi({ action: 'products' }), typeof uplCall === 'function' ? uplCall({ action: 'aliases' }).catch(() => null) : null]);
+    const rows = prod.rows || [];
+    if (al && al.rows) admgr.aliases = al.rows.map(a => ({ k: a.core_name, no: a.product_no }));
+    lsSet('adc_admgr_aliases', admgr.aliases || []);   // 못 받았어도 저장 — '한 번도 안 받음'으로 남아 10분마다 다시 받지 않게
     admgr.products = rows.filter(p => p.name && p.price > 0).map(p => ({ no: p.product_no, name: p.name, price: p.price, supply: p.supply_price || 0 }));
     lsSet('adc_admgr_products2', admgr.products);
     lsSet('adc_admgr_products2_at', Date.now());   // 받은 시각 — 인스타 게시물 상품 검색이 오래된 목록을 쓰지 않게 (2026-10-18)

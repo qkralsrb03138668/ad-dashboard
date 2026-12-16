@@ -6,6 +6,7 @@
      증액 후보·노출 부족은 3일 ROAS가 유지선(550%) 이상일 때만 (아니면 보합). 직전 7일 판매 5개 미만 또는 7일 구매 5건 미만 = 표본 적음
    줄을 누르면 그 상품 세트 목록(켜짐·일예산·7일·3일) — 켜짐 = 세트·캠페인 둘 다 ACTIVE(지금 상태, A.h7 받은 시각 기준), CBO 세트는 캠페인 예산.
    위 칸 '광고 안 하는 판매 상위' = 카페24 7일 판매 20위 안 & 연결된 Meta 7일 지출 0원. '연결 안 됨' 이름과 앞 4글자가 겹치면 "광고 있을 수도" (2026-10-30)
+   세트 이름이 어느 상품명에도 안 들어 있으면 소재 등록 때 저장된 '이름 → 상품' 기록(product_alias)으로 한 번 더 (2026-12-16)
    재고 열·품절 판정은 뺐음 (2026-10-30 사용자: 재고는 직접 관리 — 충분하다고 보고 판정. 품절 광고는 알림판 검사 ⑪이 따로 잡음) */
 'use strict';
 
@@ -20,7 +21,7 @@ const BOARD_V = {
 
 /* 순수 계산 — 테스트에서 인자 전부 넘김. cur/prev = performance rows(결제수량 내림차순) 또는 null(카페24 실패) */
 function admgrBoardCalc(cur, prev, h7, h3, idx, d) {
-  const { prodOf, norm, PJ, VJ, keep } = d;
+  const { prodOf, norm, PJ, VJ, keep, alias } = d;
   const rank = rows => new Map((rows || []).map((r, i) => [Number(r.product_no), { rank: i + 1, qty: r.paid_qty || 0, amt: r.order_amount || 0 }]));
   const C = rank(cur), P = rank(prev);
   const agg = h => { const m = new Map(); for (const c of (h && h.campaigns) || []) for (const s of c.adsets || []) { if (!(s.spend > 0)) continue;
@@ -34,9 +35,11 @@ function admgrBoardCalc(cur, prev, h7, h3, idx, d) {
      전엔 먼저 걸린 기모ver로 일반 세트까지 붙어 일반 상품(판매 14위)이 '광고 안 함'으로 나왔음 (2026-10-30 실사례). ver 단어 규칙은 register.js regVerTag와 같음 */
   const ver = nm => { const m = String(nm || '').normalize('NFC').match(/([가-힣0-9.\/]+?)\s*ver\.?\d*(?=[\s),\]]|$)/i); return m ? norm(m[1]) : ''; };
   const qtyOf = p => (C.get(Number(p.no)) || {}).qty || 0;
+  const idxNo = new Map(idx.map(p => [Number(p.no), p]));
   const find = name => { const n = norm(name), hits = idx.filter(p => n.includes(p.n));
     if (hits.length) { const L = Math.max(...hits.map(p => p.n.length)), sc = p => { const t = ver(p.name); return t ? (n.includes(t) ? 2 : 0) : 1; };
       return hits.filter(p => p.n.length === L).sort((a, b) => sc(b) - sc(a) || qtyOf(b) - qtyOf(a))[0]; }
+    const a = alias && idxNo.get(alias.get(n)); if (a) return a;   // 소재 등록 때 저장된 '이름 → 상품' (2026-12-16) — 등록 뒤 상품명이 바뀐 세트('…스커트 세트' → '…스커트 셋업'). 이름이 통째로 같을 때만
     if (n.length < 4) return null;
     return idx.filter(p => p.n.includes(n)).sort((a, b) => qtyOf(b) - qtyOf(a))[0] || null; };
   for (const [name, w] of m7) {
@@ -88,7 +91,7 @@ async function admgrBoardFetch() {
   } catch (e) { b.err = e.message || String(e); b.loaded = true; }
   b.loading = false; renderAdmgr();
 }
-const admgrBoardDeps = () => ({ prodOf: admgrProductOf, norm: admgrNorm, PJ: admgrPJ, VJ: admgrVJ, keep: ADMGR_ROAS.keep });
+const admgrBoardDeps = () => ({ prodOf: admgrProductOf, norm: admgrNorm, PJ: admgrPJ, VJ: admgrVJ, keep: ADMGR_ROAS.keep, alias: new Map((admgr.aliases || []).map(a => [admgrNorm(a.k), Number(a.no)])) });
 function admgrBoardSet(k, v) { admgr.board[k] = v; renderAdmgr(); }
 function admgrBoardToggle(no) { const o = admgr.board.open; o.has(no) ? o.delete(no) : o.add(no); renderAdmgr(true); }
 function admgrBoardGoSet(name, on) {   // 세트 이름 → 광고세트 탭에서 그 세트 검색 — 역할(운영이면 CBO·테스트 세트가 가려짐)·판정 칩·캠페인 선택을 풀고, 꺼진 세트면 '활성만'도 푼다

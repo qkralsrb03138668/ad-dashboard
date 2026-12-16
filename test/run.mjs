@@ -1270,13 +1270,25 @@ await (async () => {   // 만든 사람 추가·빼기 (12/16) — 서버는 sha
 test('admgrProdStale(12/16): 상품 목록이 없거나 6시간 넘었으면 다시 받기, 방금 시도했으면 10분 쉼', () => {
   const f = g('admgrProdStale'), A = g('admgr'), keep = [A.products, A.productsTriedAt], now = 1e12, H = 3600e3;
   A.products = null; assert.equal(f(now), true);
-  A.products = [{ no: 1, name: 'a', price: 1 }]; A.productsTriedAt = 0;
+  A.products = [{ no: 1, name: 'a', price: 1 }]; A.productsTriedAt = 0; store.adc_admgr_aliases = '[]';
   delete store.adc_admgr_products2_at; assert.equal(f(now), true);                    // 받은 시각 기록이 없는 옛 저장분
   store.adc_admgr_products2_at = String(now - 7 * H); assert.equal(f(now), true);
   A.productsTriedAt = now - 60e3; assert.equal(f(now), false);                         // 방금 시도(실패) → 옛 목록으로 10분
   A.productsTriedAt = now - 11 * 60e3; assert.equal(f(now), true);
   store.adc_admgr_products2_at = String(now - 5 * H); assert.equal(f(now), false);
+  delete store.adc_admgr_aliases; assert.equal(f(now), true);                          // 이름 기록을 한 번도 안 받은 브라우저
   [A.products, A.productsTriedAt] = keep; delete store.adc_admgr_products2_at;
+});
+test('admgrBoardCalc(12/16): 상품명이 바뀐 세트는 소재 등록 때 저장된 이름 → 상품 기록으로 잇는다', () => {
+  const calc = g('admgrBoardCalc'), norm = g('admgrNorm'), d = { prodOf: g('admgrProductOf'), norm, PJ: r => r.purchases || 0, VJ: r => r.value || 0, keep: 5.5 };
+  const idx = [{ no: 7, name: '(made) 앙젤 숄 니트 스커트 셋업 (2 colors)' }, { no: 8, name: '에센셜 캡내장 원피스' }].map(p => ({ ...p, n: g('admgrProdKey')(p.name) }));
+  const S = (id, name, spend) => ({ id, name, status: 'ACTIVE', budget: 15000, spend, purchases: 1, value: spend * 5 });
+  const h7 = { campaigns: [{ status: 'ACTIVE', budget: 0, adsets: [S('p1', '앙젤 숄 니트 스커트 셋업_P1_다나대표_43_261215_test', 1e4), S('r1', '앙젤 숄 니트 스커트 세트_R1_다나대표_43_261215_test', 2e4), S('e1', '에센셜 원피스_R1_40_260915', 3e4)] }] };
+  const alias = new Map([[norm('앙젤 숄 니트 스커트 세트'), 7], [norm('없어진 상품 이름'), 99]]);
+  const off = calc(null, null, h7, null, idx, d), on = calc(null, null, h7, null, idx, { ...d, alias });
+  assert.equal(off.unmatched.map(x => x.name).join(), '에센셜 원피스,앙젤 숄 니트 스커트 세트');
+  assert.equal(on.unmatched.map(x => x.name).join(), '에센셜 원피스', '기록에 없는 줄임 이름은 그대로 연결 안 됨');
+  assert.equal(on.rows.length, 1); assert.equal(on.rows[0].no, 7); assert.equal(on.rows[0].sp7, 3e4); assert.equal(on.rows[0].sets, 2);
 });
 console.log(`\n모두 통과 (${n}개)`);
 
