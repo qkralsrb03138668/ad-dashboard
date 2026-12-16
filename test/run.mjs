@@ -1267,6 +1267,17 @@ await (async () => {   // 만든 사람 추가·빼기 (12/16) — 서버는 sha
   db = { ...db, ver: 'other' }; ask('김철수'); await g('regMakerAdd')(); assert.equal(db.data.items.length, 3);         // 다른 사람이 먼저 바꿨으면 덮어쓰지 않음
   ctx.prompt = () => null; n++; console.log('  ✓ 만든 사람 추가·빼기(12/16): 추가하면 선택 · 중복/불러오기 실패/동시 수정 보호 · 빼도 옛 이름 유지 · 새로고침 뒤 선택 유지');
 })();
+test('admgrProdStale(12/16): 상품 목록이 없거나 6시간 넘었으면 다시 받기, 방금 시도했으면 10분 쉼', () => {
+  const f = g('admgrProdStale'), A = g('admgr'), keep = [A.products, A.productsTriedAt], now = 1e12, H = 3600e3;
+  A.products = null; assert.equal(f(now), true);
+  A.products = [{ no: 1, name: 'a', price: 1 }]; A.productsTriedAt = 0;
+  delete store.adc_admgr_products2_at; assert.equal(f(now), true);                    // 받은 시각 기록이 없는 옛 저장분
+  store.adc_admgr_products2_at = String(now - 7 * H); assert.equal(f(now), true);
+  A.productsTriedAt = now - 60e3; assert.equal(f(now), false);                         // 방금 시도(실패) → 옛 목록으로 10분
+  A.productsTriedAt = now - 11 * 60e3; assert.equal(f(now), true);
+  store.adc_admgr_products2_at = String(now - 5 * H); assert.equal(f(now), false);
+  [A.products, A.productsTriedAt] = keep; delete store.adc_admgr_products2_at;
+});
 console.log(`\n모두 통과 (${n}개)`);
 
 function loadSource() {

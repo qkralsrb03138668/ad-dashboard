@@ -78,7 +78,7 @@ function admgrBoardLoadCache() {
 async function admgrBoardFetch() {
   const b = admgr.board; if (b.loading) return;
   b.loading = true; b.err = ''; renderAdmgr();
-  if (!admgr.products && !admgr.productsLoading) admgrLoadProducts();
+  if (admgrProdStale() && !admgr.productsLoading) admgrLoadProducts();   // 새로고침·탭 열기 때 상품 목록도 6시간 넘었으면 같이 (2026-12-16)
   setTimeout(() => admgrPromoEnsure(), 0);   // Meta 7일·3일 (30분 유지 — 이미 있으면 그대로)
   const R = admgrBoardRange();
   try {

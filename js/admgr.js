@@ -1382,8 +1382,11 @@ function admgrProdIdx() {   // 상품 인덱스 (긴 핵심명 먼저 → 부분
   }
   return admgrPI.list;
 }
+/* 받아 둔 상품 목록이 6시간 넘었으면 다시 받는다 (2026-12-16) — 전엔 브라우저에 한 번 저장되면 계속 그 목록만 써서, 그 뒤 나온 신상품 세트가 '연결 안 됨'으로 빠지고
+   상품 보드 '광고 안 하는 판매 상위'에 "광고 있을 수도"로 나왔음. 실패하면 옛 목록을 그대로 쓰고 10분 뒤 다시 시도 */
+const admgrProdStale = (now = Date.now()) => !admgr.products || (now - (lsGet('adc_admgr_products2_at', 0) || 0) > 6 * 3600e3 && now - (admgr.productsTriedAt || 0) > 10 * 60e3);
 async function admgrLoadProducts() {
-  admgr.productsLoading = true;
+  admgr.productsLoading = true; admgr.productsTriedAt = Date.now();
   try {
     const rows = (await perfApi({ action: 'products' })).rows || [];
     admgr.products = rows.filter(p => p.name && p.price > 0).map(p => ({ no: p.product_no, name: p.name, price: p.price, supply: p.supply_price || 0 }));
