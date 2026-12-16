@@ -377,10 +377,24 @@ function regLog(msg, cls) {
 function regMakerRender() {
   const box = $('reg-maker'); if (!box) return;
   if (ACCT) { box.innerHTML = ''; return; }   // 일본몰은 올리는 사람이 한 명 — 만든 사람 없이 등록
-  if (!reg.maker) { const n = (typeof AUTH === 'object' && AUTH.me && AUTH.me.name) || ''; const saved = lsGet('adc_reg_maker', null); reg.maker = (saved && MAKERS[saved] ? saved : '') || makerMine() || null; }
-  box.innerHTML = `<span style="font-size:.74rem;font-weight:700;color:${reg.maker ? '#6b7280' : '#dc2626'};">만든 사람</span>` + Object.entries(MAKERS).map(([k, n]) => `<button class="filter-tab ${reg.maker === k ? 'active' : ''}" style="padding:4px 12px;" onclick="regMakerSet('${k}')">${n}</button>`).join('');
+  if (!reg.makerFix || !MAKERS[reg.maker]) {   // 목록을 받기 전엔 임시 — 받은 뒤 한 번 더 정한다(추가한 사람은 목록에만 있음). 빠진 사람을 골라둔 상태면 다시 고르게
+    const saved = lsGet('adc_reg_maker', null); reg.maker = (saved && MAKERS[saved] ? saved : '') || makerMine() || null; reg.makerFix = !!makersState.items;
+  }
+  box.innerHTML = `<span style="font-size:.74rem;font-weight:700;color:${reg.maker ? '#6b7280' : '#dc2626'};">만든 사람</span>` + Object.entries(MAKERS).map(([k, n]) => `<button class="filter-tab ${reg.maker === k ? 'active' : ''}" style="padding:4px 12px;" onclick="regMakerSet('${esc(k)}')">${esc(n)}</button>`).join('')
+    + `<button class="btn-ghost" style="padding:4px 10px;font-size:.72rem;color:#6b7280;" onclick="regMakerAdd()" title="만든 사람 추가 — 모든 계정에 같이 보여요"><i class="fa-solid fa-plus"></i> 추가</button>`
+    + (Object.keys(MAKERS).length > 1 ? `<button class="btn-ghost" style="padding:4px 8px;font-size:.68rem;color:#9ca3af;" onclick="regMakerRemove()" title="만든 사람 빼기"><i class="fa-solid fa-minus"></i></button>` : '');
 }
-function regMakerSet(k) { reg.maker = k; lsSet('adc_reg_maker', k); regMakerRender(); }
+function regMakerSet(k) { reg.maker = k; reg.makerFix = true; lsSet('adc_reg_maker', k); regMakerRender(); }
+/* 추가·빼기 (2026-12-16 사용자 요청, 소구점과 같은 방식) — 저장은 데이터 관리 › 컨텐츠마케터 목록과 같은 곳(계정 공유) */
+async function regMakerAdd() {
+  const n = (prompt("추가할 만든 사람 이름\n(로그인 계정 이름과 똑같이 적으면 그 사람의 '내 소재'가 자동으로 잡혀요)") || '').trim(); if (!n) return;
+  const k = await mkAdd(n); if (k) regMakerSet(k);
+}
+function regMakerRemove() {
+  const n = (prompt(`뺄 사람 이름을 입력하세요\n${Object.values(MAKERS).join(' · ')}`) || '').normalize('NFC').trim(); if (!n) return;
+  const k = Object.keys(MAKERS).find(k => MAKERS[k] === n); if (!k) { toast(`'${n}' 이름이 목록에 없어요`); return; }
+  mkListOff(k);
+}
 async function regListMaker(id, k) {
   try {
     await uplCall({ action: 'creative_save' }, { id, maker: k || null });
@@ -462,7 +476,7 @@ function regRenderList() {
       <td style="text-align:center;"><button class="btn-ghost" style="padding:2px 8px;font-size:.7rem;" onclick="regListText('${r.id}')">${r.text && r.text.message ? '<i class="fa-solid fa-check" style="color:#15803d;"></i>' : '<i class="fa-solid fa-pen"></i>'}</button></td>
       <td style="font-size:.76rem;">${r.status === 'ad_created' ? `<span class="status-badge badge-green">광고 생성됨</span> <span style="color:#9ca3af;font-size:.68rem;">${(r.ad_created_at || '').slice(5, 10)} · ${esc(whoName(r.ad_created_by_name, r.ad_created_by))}</span>` : '<span class="status-badge badge-blue">대기</span>'}</td>
       <td class="m-hide" style="text-align:center;font-size:.72rem;color:#6b7280;">${esc(whoName(r.created_by_name, r.created_by_email))}</td>
-      <td class="m-hide jp-hide" style="text-align:center;"><select class="inp" style="padding:2px 4px;font-size:.7rem;min-height:0;width:auto;" onchange="regListMaker('${r.id}',this.value)"><option value="">—</option>${Object.entries(MAKERS).map(([k, n]) => `<option value="${k}" ${r.maker === k ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
+      <td class="m-hide jp-hide" style="text-align:center;"><select class="inp" style="padding:2px 4px;font-size:.7rem;min-height:0;width:auto;" onchange="regListMaker('${r.id}',this.value)"><option value="">—</option>${Object.entries(r.maker && !MAKERS[r.maker] && MAKER_NAMES[r.maker] ? { ...MAKERS, [r.maker]: MAKER_NAMES[r.maker] } : MAKERS).map(([k, n]) => `<option value="${esc(k)}" ${r.maker === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></td>
       <td>${r.status === 'registered' ? `<button class="btn-ghost btn-danger-ghost" data-act="delete" style="padding:2px 8px;font-size:.7rem;${dnrbCan('delete') ? '' : 'display:none;'}" onclick="regListDel('${r.id}')"><i class="fa-solid fa-xmark"></i></button>` : ''}</td></tr>`).join('')}
   </tbody></table></div>`;
 }

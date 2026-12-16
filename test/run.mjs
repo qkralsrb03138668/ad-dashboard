@@ -1244,6 +1244,29 @@ test('admgrCkShift(12/15): 후보 창 Shift+클릭 — 직전 체크박스부터
   L[3].checked = true; f({ target: L[3] }, L); assert.equal(on(), 'ad');                       // Shift 없으면 한 줄
   f({ target: { classList: { contains: () => false }, dataset: {} }, shiftKey: true }, L); assert.equal(on(), 'ad');   // 체크박스가 아닌 곳 클릭은 무시
 });
+await (async () => {   // 만든 사람 추가·빼기 (12/16) — 서버는 shared_state 흉내
+  const M = g('MAKERS'), st = g('makersState'), reg = g('reg'), box = () => document.getElementById('reg-maker').innerHTML, wait = () => new Promise(r => setTimeout(r, 20));
+  let db = { data: { items: [{ key: 'dohee', name: '김도희' }, { key: 'dana', name: '다나대표' }] }, ver: 'v1' }, down = false, seq = 1;
+  ctx.fetch = async (url, init) => {
+    const u = String(url), reply = (status, o) => ({ ok: status < 300, status, text: async () => JSON.stringify(o) });
+    if (down) return reply(500, { error: '서버 점검' });
+    if (u.includes('state_get')) return reply(200, db);
+    if (u.includes('state_set')) { const b = JSON.parse(init.body); assert.equal(b.key, 'maker_list'); if (b.base !== db.ver) return reply(200, { conflict: true, ...db }); db = { data: b.data, ver: 'v' + (++seq) }; return reply(200, { ok: true, ver: db.ver }); }
+    return reply(200, {});
+  };
+  const ask = v => { ctx.prompt = () => v; }, names = () => Object.values(M).join();
+  localStorage.removeItem('adc_reg_maker'); reg.maker = null; reg.makerFix = false; st.items = null;
+  down = true; ask('홍길동'); await g('regMakerAdd')(); down = false; assert.equal(db.data.items.length, 2);          // 목록을 못 읽었으면 저장 안 함 (기존 이름 보호)
+  await g('regMakerAdd')(); assert.equal(names(), '김도희,다나대표,홍길동'); assert.equal(M[reg.maker], '홍길동'); assert.match(box(), /홍길동/);   // 추가 = 바로 선택
+  const key = reg.maker;
+  await g('regMakerAdd')(); assert.equal(db.data.items.length, 3);                                                     // 같은 이름은 중복 안 됨
+  reg.maker = null; reg.makerFix = false; st.items = null; delete M[key]; g('regMakerRender')(); await g('makersLoad')(); assert.equal(reg.maker, key);   // 새로고침해도 추가한 사람 선택이 유지됨
+  ask('없는사람'); g('regMakerRemove')(); await wait(); assert.equal(names(), '김도희,다나대표,홍길동');
+  ask('홍길동'); g('regMakerRemove')(); await wait(); assert.equal(names(), '김도희,다나대표'); assert.equal(reg.maker, null); assert.equal(g('MAKER_NAMES')[key], '홍길동');   // 빼면 선택 해제 · 옛 소재 이름은 유지
+  await g('regMakerAdd')(); assert.equal(reg.maker, key); assert.equal(db.data.items.length, 3);                       // 다시 추가 = 같은 사람으로 되살림
+  db = { ...db, ver: 'other' }; ask('김철수'); await g('regMakerAdd')(); assert.equal(db.data.items.length, 3);         // 다른 사람이 먼저 바꿨으면 덮어쓰지 않음
+  ctx.prompt = () => null; n++; console.log('  ✓ 만든 사람 추가·빼기(12/16): 추가하면 선택 · 중복/불러오기 실패/동시 수정 보호 · 빼도 옛 이름 유지 · 새로고침 뒤 선택 유지');
+})();
 console.log(`\n모두 통과 (${n}개)`);
 
 function loadSource() {

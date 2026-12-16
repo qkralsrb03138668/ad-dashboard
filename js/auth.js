@@ -145,15 +145,19 @@ function mkListRender() {
   box.innerHTML = items.filter(x => !x.off).map(x => `<span class="status-badge badge-blue" style="display:inline-flex;align-items:center;gap:6px;font-size:.78rem;padding:4px 10px;">${esc(x.name)}<a href="#" title="목록에서 빼기 (이미 등록된 소재의 기록은 그대로)" style="color:#6b7280;" onclick="mkListOff('${esc(x.key)}');return false;"><i class="fa-solid fa-xmark"></i></a></span>`).join(' ')
     || '<span style="color:#9ca3af;">아직 없어요</span>';
 }
-async function mkListAdd() {
-  const inp = $('mk-name'), name = String(inp.value || '').trim().normalize('NFC');
-  if (!name) { toast('이름을 입력하세요'); return; }
-  const items = (makersState.items || []).map(x => ({ ...x }));
-  const ex = items.find(x => x.name === name);
-  if (ex && !ex.off) { toast('이미 있는 이름이에요'); return; }
-  if (ex) delete ex.off; else items.push({ key: 'm' + Date.now().toString(36), name });
-  try { await makersSave(items); inp.value = ''; toast(`${name} 님을 추가했어요`); } catch (e) { toast('실패: ' + e.message); }
+/* 이름 추가 — 데이터 관리와 소재 등록 '만든 사람 + 추가'가 같이 쓴다. 성공하면 그 사람 key, 실패·취소면 '' (뺐던 이름이면 되살림) */
+async function mkAdd(raw) {
+  const name = String(raw || '').normalize('NFC').replace(/[<>"'&]/g, '').replace(/\s+/g, ' ').trim().slice(0, 20);
+  if (!name) { toast('이름을 입력하세요'); return ''; }
+  if (!makersState.items) await makersLoad();
+  if (!makersState.items) { toast('목록을 못 불러왔어요 — 새로고침 뒤 다시 해주세요'); return ''; }   // 빈 목록 위에 저장해 기존 이름을 날리지 않게
+  const items = makersState.items.map(x => ({ ...x })), ex = items.find(x => x.name === name);
+  if (ex && !ex.off) { toast('이미 있는 이름이에요'); return ex.key; }
+  const key = ex ? ex.key : 'm' + Date.now().toString(36);
+  if (ex) delete ex.off; else items.push({ key, name });
+  try { await makersSave(items); toast(`${name} 님을 추가했어요`); return key; } catch (e) { toast('실패: ' + e.message); return ''; }
 }
+async function mkListAdd() { const inp = $('mk-name'); if (await mkAdd(inp.value)) inp.value = ''; }
 async function mkListOff(key) {
   const items = (makersState.items || []).map(x => ({ ...x })), x = items.find(i => i.key === key);
   if (!x || !confirm(`${x.name} 님을 목록에서 뺄까요?\n이미 등록된 소재의 기록은 그대로 남아요.`)) return;
