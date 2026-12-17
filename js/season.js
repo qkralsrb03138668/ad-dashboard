@@ -1,0 +1,270 @@
+/* ═══ 시즌 상품 관리 (2026-12-17 사용자 요청 — 상품팀·컨텐츠마케터 회의 결과) ═══
+   재진행·업데이트 상품을 계절별로 보고, 광고를 몇 번 켜 봤는지·꺼진 날·작년 광고 효율·작년 vs 올해 판매·올해 업데이트 추천 시점을 상품 한 줄로.
+   간절기·시즌 초에 한 번 켰다가 약해서 꺼진 상품은 시즌 중에 '한 번 더 켜 볼 상품'으로 올린다 (기회 2번).
+   재료 (전부 주 단위 — 월요일 시작, 2024-12-30 주 = 0번):
+     · meta-ads seasonhist  = 세트 × 주 지출·클릭 7일 구매·전환값 + 지금 켜진 세트 + 꺼진 날짜
+     · cafe24-perf weeksales = 상품 × 주 판매 수량 (금액 없음)  · cafe24-perf products = 지금 파는 상품(등록일·썸네일)
+     · client-log shared_state 'season_tags' { items: { 상품번호: { s:[계절], k:'re'|'new', d:'YYYY-MM-DD' } }, links: { 광고 이름 키: 상품번호 } } — 팀이 같이 고친다
+   작년 = 52~103주 전, 올해 = 최근 52주 (같은 주끼리 나란히). 작년 i번째 주는 '앞으로 i+1주 뒤'의 예고편으로도 쓴다(52주 주기).
+   세트 → 상품: 세트 이름에 상품명(괄호 뺀 핵심)이 들어 있으면 그 상품. 같은 핵심명을 쓰는 상품이 여럿(기모ver.·일반)이면 그 주에 더 팔린 쪽.
+   이 화면은 보기 전용 — 광고를 켜고 끄지 않는다. */
+const SEASONS = ['봄', '여름', '가을', '겨울'];
+const seasonOfMonth = m => SEASONS[Math.floor(((m + 9) % 12) / 3)];   // 3~5 봄 · 6~8 여름 · 9~11 가을 · 12~2 겨울
+const SEASON_CFG = {
+  base: '2024-12-30',
+  minWk: 3000,     // 한 주 지출이 이 금액 미만이면 '켠 주'로 안 센다 (끄는 날 남은 잔돈)
+  weak: 4.5,       // 켰던 기간 ROAS가 이 미만이면 '효율 안 나옴' (광고관리자 OFF 선 450%와 같음)
+  startPct: 0.3,   // 작년 주별 판매(3주 평균)가 최고 주의 30%를 넘는 주 = 시즌 중
+  minQty: 30,      // 작년 판매가 이보다 적으면 작년 기록으로 판단하지 않는다
+  share: 0.25,     // 작년 판매의 25% 이상이 나온 계절 = 그 상품의 계절(자동 추정)
+  win: 26,         // 업데이트 날짜가 없으면 최근 26주 안에 켠 횟수를 센다
+};
+const seasonWk = day => Math.floor((Date.parse(day + 'T12:00:00Z') - Date.parse(SEASON_CFG.base + 'T12:00:00Z')) / 604800e3);
+const seasonWkDay = (w, d = 0) => new Date(Date.parse(SEASON_CFG.base + 'T12:00:00Z') + (w * 7 + d) * 864e5).toISOString().slice(0, 10);
+const seasonWkLabel = w => { const d = seasonWkDay(w, 3); return `${+d.slice(5, 7)}월 ${Math.ceil(+d.slice(8) / 7)}주`; };   // 그 주 목요일 기준 — 해가 바뀌어도 같은 주가 같은 이름이 되게
+const seasonRoas = (v, sp) => sp > 0 ? v / sp : null;
+const seasonPct = r => r == null ? '—' : Math.round(r * 100) + '%';
+
+/* 켠 횟수 — 지출이 있는 주가 이어지면 한 번, 한 주를 통째로 쉬었다가 다시 나오면 다음 번. byWeek = Map(주 → { sp, p, v }) */
+function seasonRuns(byWeek, min = SEASON_CFG.minWk) {
+  const out = []; let cur = null;
+  for (const w of [...byWeek.keys()].sort((a, b) => a - b)) { const x = byWeek.get(w); if (!(x.sp >= min)) continue;
+    if (cur && w === cur.to + 1) { cur.to = w; cur.sp += x.sp; cur.p += x.p; cur.v += x.v; }
+    else out.push(cur = { from: w, to: w, sp: x.sp, p: x.p, v: x.v }); }
+  return out;
+}
+
+/* 옛 세트 이름의 줄임말('하울 브이 니트 ops') → 상품명에 쓰는 말로 */
+const SEASON_ABBR = [[/(?<![a-z])ops(?![a-z])/gi, '원피스'], [/(?<![a-z])bl(?![a-z])/gi, '블라우스'], [/(?<![a-z])sk(?![a-z])/gi, '스커트'], [/(?<![a-z])knit(?![a-z])/gi, '니트']];
+const seasonName = s => SEASON_ABBR.reduce((x, [a, b]) => x.replace(a, b), String(s || '').normalize('NFC'));
+/* 이름에 계절이 적혀 있으면 그 계절 ('(여름ver.)'·'윈터'·'봄가을') — 작년 판매 기록이 없는 상품의 자동 추정용 */
+const SEASON_KW = { 봄: /봄|간절기/, 여름: /여름|썸머|summer|린넨|반팔|민소매|쿨/i, 가을: /가을|간절기/, 겨울: /겨울|윈터|winter|기모|패딩|코트|무스탕|캐시미어|플리스/i };
+const seasonGuessOf = (name, created) => { const L = SEASONS.filter(s => SEASON_KW[s].test(name || '')); if (L.length) return L;
+  return created ? [seasonOfMonth(new Date(Date.parse(created + 'T12:00:00Z') + 45 * 864e5).getUTCMonth() + 1)] : []; };   // 없으면 등록 45일 뒤의 계절 (상품은 시즌 조금 전에 올리니까)
+/* 세트 이름 → 상품번호 후보. 긴 핵심명 먼저(부분 겹침 오매칭 방지).
+   links(팀이 손으로 이은 것) → 세트 이름에 상품명이 들어 있음 → 소재 등록 때 저장된 이름 기록 → 거꾸로(세트 이름이 더 짧아 상품명 안에 들어 있음, 후보 6개까지) 순 */
+function seasonMatcher(products, names, aliases, links) {
+  const byKey = new Map(), add = (name, no) => { const k = admgrProdKey(seasonName(name));   // 상품명에도 줄임말이 있다 ('시어서커 날개 밴딩 bl')
+    if (k.length < 3) return; const L = byKey.get(k) || byKey.set(k, []).get(k); if (!L.includes(no)) L.push(no); };
+  for (const p of products || []) add(p.name, p.product_no);
+  for (const [no, name] of Object.entries(names || {})) add(name, +no);
+  const idx = [...byKey].map(([n, nos]) => ({ n, nos })).sort((a, b) => b.n.length - a.n.length);
+  const al = (aliases || []).map(a => ({ n: admgrNorm(a.k), no: a.no })).filter(a => a.n.length >= 3), cache = new Map();
+  return name => { let r = cache.get(name); if (r !== undefined) return r;
+    const full = seasonName(name), g = admgrNorm(admgrGuessProduct(full)), n = admgrNorm(full), hit = idx.find(x => n.includes(x.n)), a = hit ? null : al.find(x => n.includes(x.n));
+    r = links && links[g] ? [links[g]] : hit ? hit.nos : a ? [a.no] : null;
+    if (!r && g.length >= 4) { const c = idx.filter(x => x.n.includes(g)); if (c.length && c.length <= 6) r = [...new Set(c.flatMap(x => x.nos))]; }
+    cache.set(name, r); return r; };
+}
+
+/* 순수 계산 — D = { products, sales:{names,rows}, ads:{sets,rows,live,off}, tags:{items,links}, aliases } → { rows, unmatched, cur } */
+function seasonCalc(D, today = todayStr(0)) {
+  const C = SEASON_CFG, cur = seasonWk(today), ly0 = cur - 103, ty0 = cur - 51, items = (D.tags && D.tags.items) || {}, names = (D.sales && D.sales.names) || {};
+  const qty = new Map(); for (const [w, no, q] of (D.sales && D.sales.rows) || []) (qty.get(no) || qty.set(no, new Map()).get(no)).set(w, q);
+  const qAt = (no, w) => (qty.get(no) || new Map()).get(w) || 0, qSum = no => [...(qty.get(no) || new Map()).values()].reduce((s, x) => s + x, 0);
+  const match = seasonMatcher(D.products, names, D.aliases, D.tags && D.tags.links);
+  const pick = (nos, w) => nos.length === 1 ? nos[0] : nos.map(no => [no, qAt(no, w - 1) + qAt(no, w) + qAt(no, w + 1), qSum(no)]).sort((a, b) => b[1] - a[1] || b[2] - a[2] || b[0] - a[0])[0][0];   // 그 주에 더 팔린 쪽
+  const A = D.ads || {}, sets = A.sets || [], adW = new Map(), setsOf = new Map(), unm = new Map();
+  for (const [w, si, sp, p, v] of A.rows || []) { const s = sets[si]; if (!s) continue; const nos = match(s[1]);
+    if (!nos) { if (w >= ly0) { const nm = admgrGuessProduct(seasonName(s[1])), k = admgrNorm(nm), u = unm.get(k) || unm.set(k, { key: k, name: nm, sp: 0, p: 0, v: 0, last: 0 }).get(k); u.sp += sp; u.p += p; u.v += v; u.last = Math.max(u.last, w); } continue; }
+    const no = pick(nos, w), m = adW.get(no) || adW.set(no, new Map()).get(no), x = m.get(w) || m.set(w, { sp: 0, p: 0, v: 0 }).get(w);
+    x.sp += sp; x.p += p; x.v += v; (setsOf.get(no) || setsOf.set(no, new Set()).get(no)).add(s[0]); }
+  const onNos = new Set(); for (const [id, name] of A.live || []) { const nos = match(name); if (nos) { const no = pick(nos, cur); onNos.add(no); (setsOf.get(no) || setsOf.set(no, new Set()).get(no)).add(id); } }
+  const offOf = no => { let m = ''; for (const id of setsOf.get(no) || []) { const t = (A.off || {})[id]; if (t && t > m) m = t; } return m; };
+  const kst = iso => new Date(Date.parse(iso) + 9 * 3600e3).toISOString().slice(0, 10);
+  const sumW = (m, a, b) => { const o = { sp: 0, p: 0, v: 0 }; if (m) for (const [w, x] of m) if (w >= a && w <= b) { o.sp += x.sp; o.p += x.p; o.v += x.v; } return { ...o, roas: seasonRoas(o.v, o.sp) }; };
+
+  const cand = new Map(); for (const p of D.products || []) cand.set(p.product_no, { ...p, selling: true });
+  for (const [no, m] of adW) if (!cand.has(no) && names[no] && sumW(m, ly0, ly0 + 51).sp > 0) cand.set(no, { product_no: no, name: names[no], image: '', created: '', selling: false });   // 지금은 안 팔아도 작년에 광고한 상품
+
+  const rows = [...cand.values()].map(p => {
+    const no = p.product_no, t = items[no] || {}, ly = Array.from({ length: 52 }, (_, i) => qAt(no, ly0 + i)), ty = Array.from({ length: 52 }, (_, i) => qAt(no, ty0 + i));
+    const qLy = ly.reduce((s, x) => s + x, 0), qTy = ty.reduce((s, x) => s + x, 0);
+    /* 계절 곡선 = 104주(작년 52 + 올해 52) 판매를 3주 평균으로. '어느 주의 지난 시즌' = 그 52주 전 —
+       지나간 주(이번 주 포함)는 작년 구간, 앞으로 올 주는 올해 구간(없으면 작년 구간의 같은 주)을 본다. 구간에 판매가 너무 적으면 고른 계절의 달로 판단 */
+    const hist = [...ly, ...ty], sm = hist.map((_, i) => { const L = hist.slice(Math.max(0, i - 1), i + 2); return L.reduce((s, x) => s + x, 0) / L.length; });
+    const blk = (b, q) => { const pk = Math.max(...sm.slice(b * 52, b * 52 + 52)); return q >= C.minQty && pk >= 3 ? { pk, thr: pk * C.startPct } : null; }, B = [blk(0, qLy), blk(1, qTy)], hasLy = !!B[0];
+    // 계절: 팀이 고른 것 → (올린 지 반년 넘은 상품) 판매가 몰린 계절 → 이름에 적힌 계절 → 등록 45일 뒤의 계절
+    let autoS = [];
+    if (qLy + qTy >= C.minQty && !(p.created && seasonWk(p.created) > cur - 26)) { const by = {}; hist.forEach((q, i) => { const s = seasonOfMonth(+seasonWkDay(ly0 + i, 3).slice(5, 7)); by[s] = (by[s] || 0) + q; }); autoS = SEASONS.filter(s => (by[s] || 0) >= (qLy + qTy) * C.share); }
+    if (!autoS.length) autoS = seasonGuessOf(p.name, p.created);
+    const seasons = t.s && t.s.length ? SEASONS.filter(s => t.s.includes(s)) : autoS;
+    const tagAt = seasons.length ? w => seasons.includes(seasonOfMonth(+seasonWkDay(w, 3).slice(5, 7))) : null;
+    const inAt = w => { let j = w - cur + 51; while (j < 0) j += 52; while (j > 103) j -= 52;
+      if (j >= 52) { if (B[1]) return sm[j] >= B[1].thr; j -= 52; }
+      return B[0] ? sm[j] >= B[0].thr : tagAt ? tagAt(w) : null; };
+    const pb = B[1] && (!B[0] || B[1].pk > B[0].pk) ? 1 : B[0] ? 0 : -1;   // 판매 최고 주가 있는 구간
+    const allYear = pb >= 0 && sm.slice(pb * 52, pb * 52 + 52).filter(x => x >= B[pb].thr).length >= 40;
+    let next = null; if (inAt(cur) != null && !allYear) for (let w = cur + 1; w <= cur + 52; w++) if (inAt(w) && !inAt(w - 1)) { next = w; break; }
+    // 업데이트 추천: 판매 최고 주에서 거꾸로 가며 30% 선 아래로 내려가기 직전 주 = 판매가 붙기 시작한 주. 그 주의 한 주 전에 올리기
+    let rec = null;
+    if (pb >= 0 && !allYear) { let i = pb * 52 + sm.slice(pb * 52, pb * 52 + 52).indexOf(B[pb].pk); while (i > 0 && sm[i - 1] >= B[pb].thr) i--; let first = i; while (first > 0 && hist[first - 1] > 0) first--;   // first = 그 시즌에 처음 팔린 주(올린 주)
+      let w = ly0 + i + 52; while (w < cur - 8) w += 52;   // 그 주가 두 달 넘게 지났으면 다음 해
+      rec = { lyW: ly0 + i, w, instant: i - first <= 1, weeks: w - cur }; }
+    // 광고
+    const m = adW.get(no), runs = m ? seasonRuns(m) : [], kindAuto = p.created && seasonWk(p.created) >= cur - 17 ? 'new' : hasLy ? 're' : '';
+    const date = t.d || (p.created && seasonWk(p.created) > cur - 52 ? p.created : ''), sinceW = date ? seasonWk(date) : cur - C.win;
+    const mine = runs.filter(r => r.to >= sinceW), last = mine[mine.length - 1] || null, on = onNos.has(no), offIso = !on && last ? offOf(no) : '';
+    const offDay = offIso && seasonWk(kst(offIso)) >= last.from ? kst(offIso) : '', weak = r => r && (seasonRoas(r.v, r.sp) ?? 0) < C.weak;
+    let again = '';
+    if (p.selling && !on && last && weak(last)) {
+      if (mine.length >= 2) again = 'used';
+      else if (inAt(cur) == null) again = '';   // 작년 기록도 계절도 없어 판단 못 함
+      else if (Array.from({ length: last.to - last.from + 1 }, (_, i) => inAt(last.from + i)).filter(Boolean).length < 2) again = inAt(cur) ? 'now' : next ? 'wait' : '';   // 켰던 기간 중 시즌 중이 2주도 안 됐던 것만 한 번 더 (시즌 전·간절기에 켰다 끈 것)
+      else again = 'weakin';
+    }
+    const adLy = sumW(m, ly0, ly0 + 51), adTy = sumW(m, ty0, cur), mon = {};
+    if (m) for (const [w, x] of m) if (w >= ly0 && w <= ly0 + 51 && x.p > 0) { const k = +seasonWkDay(w, 3).slice(5, 7); mon[k] = (mon[k] || 0) + x.p; }
+    const mx = Math.max(0, ...Object.values(mon)), best = Object.keys(mon).map(Number).filter(k => mon[k] >= mx * 0.6).sort((a, b) => mon[b] - mon[a]).slice(0, 2);
+    return { no, name: p.name, image: p.image || '', created: p.created || '', selling: p.selling, seasons, seasonsAuto: !(t.s && t.s.length), kind: t.k || kindAuto, kindAuto: !t.k, date, dateAuto: !t.d,
+      runs, n: mine.length, last, on, offDay, offWk: !on && last && !offDay ? last.to : null, adLy: { ...adLy, best }, adTy,
+      q4: [qAt(no, cur - 4) + qAt(no, cur - 3) + qAt(no, cur - 2) + qAt(no, cur - 1), qAt(no, cur - 56) + qAt(no, cur - 55) + qAt(no, cur - 54) + qAt(no, cur - 53)], qLy, qTy, ly, ty,
+      hasLy, allYear, inNow: inAt(cur), next, rec, again };
+  });
+  return { rows, cur, unmatched: [...unm.values()].filter(u => u.sp >= 30000).map(u => ({ ...u, roas: seasonRoas(u.v, u.sp) })).sort((a, b) => b.sp - a.sp).slice(0, 300) };
+}
+
+/* 저장본에 내 변경을 얹는다 — pend = Map('i:상품번호' → { s, k, d } | 'l:이름 키' → 상품번호|null). 비어 있는 항목은 지운다 */
+function seasonTagApply(saved, pend) {
+  const items = { ...((saved && saved.items) || {}) }, links = { ...((saved && saved.links) || {}) };
+  for (const [k, v] of pend) { const id = k.slice(2);
+    if (k[0] === 'l') { if (v) links[id] = v; else delete links[id]; continue; }
+    const o = {}; if (v.s && v.s.length) o.s = v.s; if (v.k) o.k = v.k; if (v.d) o.d = v.d;
+    if (Object.keys(o).length) items[id] = o; else delete items[id]; }
+  return { items, links };
+}
+
+const season = { ads: null, sales: null, products: null, saved: null, ver: null, pend: new Map(), loading: false, note: '', err: '', saving: false, saveErr: '',
+  f: { s: '', k: '', ad: '', q: '' }, sort: 'q4', open: null, limit: 100, wait: false, calc: null, tried: false, at: 0 };
+const SEASON_SORTS = { q4: '최근 4주 판매순', qLy: '작년 판매순', roasLy: '작년 ROAS순', date: '업데이트 날짜순', rec: '업데이트 추천 임박순' };
+const SEASON_AGAIN = { now: ['badge-orange', '지금 한 번 더'], wait: ['badge-blue', '시즌 되면 한 번 더'], used: ['badge-gray', '2번 켜 봄'], weakin: ['badge-gray', '시즌 중에 약했음'] };
+const seasonTags = () => season.saved ? seasonTagApply(season.saved, season.pend) : { items: {}, links: {} };
+function seasonData() {
+  if (!season.calc) season.calc = seasonCalc({ products: season.products, sales: season.sales, ads: season.ads, tags: seasonTags(), aliases: (typeof admgr === 'object' && admgr.aliases) || lsGet('adc_admgr_aliases', []) });
+  return season.calc;
+}
+
+/* 받아오기 — 서버가 주별 기록을 다 따라잡을 때까지(caught) 이어서 부른다. 평소엔 한 번에 끝난다 */
+async function seasonFetch(force) {
+  if (season.loading) return; season.loading = true; season.err = ''; renderSeason();
+  const until = async (fn, label) => { let r; for (let i = 0; i < 20; i++) { r = await fn(); if (!r || r.caught !== false) break; season.note = `${label} 기록을 쌓는 중… (${seasonWkLabel(r.upto)}까지)`; renderSeason(); } return r; };
+  const part = async (key, fn) => { try { const r = await fn(); if (r) season[key] = r; } catch (e) { season.err += (season.err ? ' · ' : '') + e.message; } };
+  await Promise.all([
+    part('ads', () => until(() => sbCall('meta-ads', { action: 'seasonhist' }), '광고')),
+    part('sales', () => until(() => perfApi({ action: 'weeksales', ...(force ? { nocache: 1 } : {}) }), '판매')),
+    part('products', async () => (await perfApi({ action: 'products' })).rows),
+    season.saved ? null : part('tagRow', () => sbCall('client-log', { action: 'state_get', key: 'season_tags' })),
+  ]);
+  if (season.tagRow) { season.saved = season.tagRow.data || {}; season.ver = season.tagRow.ver || null; season.tagRow = null; }
+  season.loading = false; season.note = ''; season.calc = null; season.tried = true; season.at = Date.now(); renderSeason();
+}
+async function seasonSave() {   // 재테스트 후보(bydateRtSave)와 같은 방식 — 남이 먼저 저장했으면 최신본에 내 변경을 얹어 한 번 더
+  if (!season.saved || !season.pend.size || season.saving) return; season.saving = true;
+  const sent = new Map(season.pend);
+  try {
+    for (let i = 0; ; i++) {
+      const data = seasonTagApply(season.saved, sent), r = await sbCall('client-log', { action: 'state_set' }, { key: 'season_tags', base: season.ver, data });
+      if (r && r.conflict) { if (i) throw new Error('다른 사람이 동시에 바꾸고 있어요'); season.saved = r.data || {}; season.ver = r.ver || null; continue; }
+      season.saved = data; season.ver = (r && r.ver) || season.ver; break;
+    }
+    for (const [k, v] of sent) if (season.pend.get(k) === v) season.pend.delete(k);
+    season.saveErr = '';
+  } catch (e) { season.saveErr = e.message; toast('저장 실패: ' + e.message); }
+  season.saving = false; season.calc = null; renderSeason();
+  if (!season.saveErr && season.pend.size) seasonSave();
+}
+function seasonEdit(no, patch) {   // 계절·구분·날짜 한 칸 바꾸기 — 화면에 바로 반영하고 뒤에서 저장
+  if (!season.saved) { toast('아직 불러오는 중이에요'); return; }
+  const cur = seasonTags().items[no] || {};
+  season.pend.set('i:' + no, { ...cur, ...patch }); season.calc = null; renderSeason(); seasonSave();
+}
+function seasonTog(no, s) { const r = seasonData().rows.find(x => x.no === no); if (!r) return; const L = r.seasons.includes(s) ? r.seasons.filter(x => x !== s) : [...r.seasons, s]; seasonEdit(no, { s: SEASONS.filter(x => L.includes(x)) }); }
+function seasonLink(no, name) {   // 연결 안 된 작년 광고를 이 상품에 잇기
+  const u = seasonData().unmatched.find(x => x.name === name); if (!u) { if (name) toast('목록에 있는 이름을 골라 주세요'); return; }
+  season.pend.set('l:' + u.key, no); season.calc = null; renderSeason(); seasonSave();
+}
+function seasonF(k, v) { season.f[k] = v; season.limit = 100; renderSeason(); }
+function seasonOpen(no) { season.open = season.open === no ? null : no; renderSeason(); }
+
+/* 주별 판매 — 올해(진한 선) vs 작년(회색 선), 같은 주끼리. 아래 띠 = 올해 광고를 켠 주. 칸에 마우스를 올리면 그 주 숫자 */
+function seasonChart(r, cur) {
+  const W = 720, H = 150, L = 34, B = 20, T = 8, max = Math.max(5, ...r.ly, ...r.ty), x = i => L + (i / 51) * (W - L - 6), y = q => T + (1 - q / max) * (H - T - B);
+  const line = (a, c, w) => `<polyline fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round" points="${a.map((q, i) => `${x(i).toFixed(1)},${y(q).toFixed(1)}`).join(' ')}"/>`;
+  const on = new Set(); for (const u of r.runs) for (let w = u.from; w <= u.to; w++) on.add(w - (cur - 51));
+  const bands = [...on].filter(i => i >= 0 && i < 52).map(i => `<rect x="${(x(i) - 6).toFixed(1)}" y="${H - B + 2}" width="12" height="4" fill="#a5b4fc"/>`).join('');
+  const ticks = r.ty.map((_, i) => { const d = seasonWkDay(cur - 51 + i); return +d.slice(8) <= 7 ? `<text x="${x(i).toFixed(1)}" y="${H - 2}" font-size="10" fill="#6b7280" text-anchor="middle">${+d.slice(5, 7)}월</text>` : ''; }).join('');
+  const hit = r.ty.map((q, i) => `<rect x="${(x(i) - 6.5).toFixed(1)}" y="0" width="13" height="${H - B}" fill="transparent"><title>${seasonWkLabel(cur - 51 + i)} · 올해 ${q}개 · 작년 ${r.ly[i]}개${on.has(i) ? ' · 광고 켬' : ''}</title></rect>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;height:auto;" role="img" aria-label="주별 판매 수량 올해와 작년">
+    <line x1="${L}" y1="${y(0)}" x2="${W - 6}" y2="${y(0)}" stroke="#e5e7eb"/><line x1="${L}" y1="${y(max)}" x2="${W - 6}" y2="${y(max)}" stroke="#f3f4f6"/>
+    <text x="${L - 5}" y="${y(max) + 4}" font-size="10" fill="#6b7280" text-anchor="end">${max}</text><text x="${L - 5}" y="${y(0) + 3}" font-size="10" fill="#6b7280" text-anchor="end">0</text>
+    ${line(r.ly, '#9ca3af', 2)}${line(r.ty, '#4f46e5', 2)}${bands}${ticks}${hit}</svg>
+    <div class="sn-legend"><span><i style="background:#4f46e5;"></i>올해 (최근 52주) ${comma(r.qTy)}개</span><span><i style="background:#9ca3af;"></i>작년 같은 주 ${comma(r.qLy)}개</span><span><i style="background:#a5b4fc;height:4px;"></i>올해 광고 켠 주</span></div>`;
+}
+function seasonDetail(r, D) {
+  const run = u => `<tr><td style="text-align:left;">${fmtMD(seasonWkDay(u.from))} ~ ${fmtMD(seasonWkDay(u.to, 6))} <span class="sn-sub">${u.to >= D.cur - 51 ? '올해' : '작년'} · ${u.to - u.from + 1}주</span></td><td class="num">${won(u.sp)}</td><td class="num">${comma(u.p)}</td><td class="num"><b style="color:${myRoasColor(seasonRoas(u.v, u.sp))};">${seasonPct(seasonRoas(u.v, u.sp))}</b></td></tr>`;
+  const runs = r.runs.filter(u => u.to >= D.cur - 103).reverse();
+  return `<tr class="sn-det"><td colspan="8"><div class="sn-det-in">
+    <div><b class="sn-h">주별 판매 수량</b>${seasonChart(r, D.cur)}</div>
+    <div><b class="sn-h">광고를 켰던 기간 ${runs.length ? `(${runs.length}번)` : ''}</b>
+      ${runs.length ? `<table class="sn-mini"><thead><tr><th style="text-align:left;">기간</th><th class="num">지출</th><th class="num">구매</th><th class="num">ROAS</th></tr></thead><tbody>${runs.map(run).join('')}</tbody></table>` : '<div class="sn-sub" style="padding:6px 0;">2025년부터 이 상품 이름으로 돈 광고 기록이 없어요.</div>'}
+      <div class="sn-link">작년 광고 이름이 달라서 안 이어졌다면 <input class="inp" list="sn-unm" placeholder="광고 이름 검색해서 잇기" onchange="seasonLink(${r.no}, this.value)" /></div>
+    </div></div></td></tr>`;
+}
+
+function renderSeason() {
+  const box = $('season-body'); if (!box) return;
+  if (!season.loading && (!season.tried || Date.now() - season.at > 3 * 3600e3)) { seasonFetch(); return; }   // 처음, 그리고 3시간 지나면 다시
+  const F = season.f, refresh = `<button class="filter-tab" onclick="seasonFetch(true)" ${season.loading ? 'disabled' : ''}><i class="fa-solid ${season.loading ? 'fa-spinner fa-spin' : 'fa-rotate'}"></i> 새로고침</button>`;
+  const err = season.err ? `<div class="info-bar" style="color:#b91c1c;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> 일부를 못 불러왔어요: ${esc(season.err)}${season.ads && season.sales ? ' — 받아 둔 것으로 보여줘요' : ''}</div>` : '';
+  if (!season.ads || !season.sales || !season.products) { box.innerHTML = err + `<div class="empty-state"><p>${season.loading ? esc(season.note || '상품·판매·광고 기록을 불러오는 중… (10초쯤 걸려요)') : `불러오지 못했어요 ${refresh}`}</p></div>`; return; }
+  const D = seasonData(), q = admgrNorm(F.q);
+  const adSt = r => r.on ? 'on' : r.n ? 'off' : 'none';
+  const base = D.rows.filter(r => (!F.s || r.seasons.includes(F.s)) && (!F.k || (F.k === 'none' ? !r.kind : r.kind === F.k)) && (!F.ad || adSt(r) === F.ad) && (!q || admgrNorm(r.name).includes(q)));
+  const val = { q4: r => r.q4[0], qLy: r => r.qLy, roasLy: r => r.adLy.sp >= 100000 ? r.adLy.roas : -1, date: r => r.date ? Date.parse(r.date) : 0, rec: r => r.rec && r.rec.weeks >= -2 ? -r.rec.weeks : -999 }[season.sort];
+  const rows = base.sort((a, b) => val(b) - val(a) || b.qTy - a.qTy), shown = rows.slice(0, season.limit);
+  const seg = (k, opts) => `<span class="ag-seg">${opts.map(([v, l]) => `<button class="${F[k] === v ? 'on' : ''}" onclick="seasonF('${k}','${v}')">${l}</button>`).join('')}</span>`;
+  const cnt = fn => D.rows.filter(fn).length;
+  const head = `<div class="my-period"><b class="bd-lbl">계절</b>${seg('s', [['', '전체'], ...SEASONS.map(s => [s, `${s} ${cnt(r => r.seasons.includes(s))}`])])}${refresh}</div>
+    <div class="my-period"><b class="bd-lbl">구분</b>${seg('k', [['', '전체'], ['re', `재진행 ${cnt(r => r.kind === 're')}`], ['new', `신규 업데이트 ${cnt(r => r.kind === 'new')}`], ['none', '미지정']])}
+      <b class="bd-lbl" style="margin-left:10px;">광고</b>${seg('ad', [['', '전체'], ['on', `켜짐 ${cnt(r => r.on)}`], ['off', '꺼짐'], ['none', '안 켬']])}</div>
+    <div class="my-period"><b class="bd-lbl">찾기</b><input class="inp" id="sn-q" style="width:220px;" placeholder="상품명 검색" value="${esc(F.q)}" oninput="seasonQ(this.value)" />
+      <select class="inp" onchange="season.sort=this.value;renderSeason()">${Object.entries(SEASON_SORTS).map(([k, l]) => `<option value="${k}" ${season.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
+
+  // 한 번 더 켜 볼 상품
+  const now = D.rows.filter(r => r.again === 'now').sort((a, b) => b.q4[0] - a.q4[0]), wait = D.rows.filter(r => r.again === 'wait').sort((a, b) => a.next - b.next);
+  const card = r => `<div class="sn-card" onclick="seasonJump(${r.no})"><b>${esc(coreName(r.name))}</b>
+      <span>${fmtMD(seasonWkDay(r.last.from))}쯤 켬 · ROAS ${seasonPct(seasonRoas(r.last.v, r.last.sp))} · ${r.offDay ? fmtMD(r.offDay) + ' 꺼짐' : seasonWkLabel(r.offWk) + '쯤 꺼짐'}</span>
+      <span>${r.again === 'now' ? `최근 4주 판매 ${comma(r.q4[0])}개${r.hasLy ? ` (작년 같은 때 ${comma(r.q4[1])}개)` : ''}` : `${seasonWkLabel(r.next)}쯤부터 시즌 (${r.next - D.cur}주 뒤)`}</span></div>`;
+  const again = `<div class="sn-again"><div class="sn-again-h"><b><i class="fa-solid fa-rotate-right"></i> 지금 한 번 더 켜 볼 상품 ${now.length}개</b><span>시즌 전·간절기에 한 번 켰다가 ROAS ${seasonPct(SEASON_CFG.weak)} 미만으로 꺼진 상품(시즌 중엔 2주도 못 돌아 봄) 중, 지금이 시즌 중인 것</span></div>
+      ${now.length ? `<div class="sn-cards">${now.slice(0, season.all ? 999 : 8).map(card).join('')}</div>${now.length > 8 ? `<button class="btn-ghost" style="padding:2px 10px;font-size:.72rem;margin-top:8px;" onclick="season.all=!season.all;renderSeason()">${season.all ? '접기' : `${now.length}개 모두 보기 (최근 4주 판매 많은 순)`}</button>` : ''}` : '<div class="sn-sub" style="padding:4px 2px;">지금은 해당하는 상품이 없어요.</div>'}
+      ${wait.length ? `<div class="sn-wait"><button class="btn-ghost" style="padding:2px 10px;font-size:.72rem;" onclick="season.wait=!season.wait;renderSeason()">시즌이 되면 켜 볼 상품 ${wait.length}개 ${season.wait ? '접기' : '보기'}</button>${season.wait ? `<div class="sn-cards" style="margin-top:8px;">${wait.map(card).join('')}</div>` : ''}</div>` : ''}</div>`;
+
+  const tr = r => { const ag = SEASON_AGAIN[r.again], rc = r.rec;
+    return `<tr id="sn-r-${r.no}" class="${season.open === r.no ? 'sn-open' : ''}">
+      <td style="text-align:left;"><div class="sn-prod" onclick="seasonOpen(${r.no})" title="눌러서 주별 판매·광고 기록 보기">${r.image ? `<img src="${esc(r.image)}" loading="lazy" alt="">` : '<span class="sn-noimg"></span>'}
+        <div><b>${esc(coreName(r.name))}</b><div class="sn-sub">${[r.created ? fmtYMD(r.created) + ' 등록' : '', r.selling ? '' : '지금은 판매 안 함'].filter(Boolean).join(' · ')}</div></div></div></td>
+      <td><span class="sn-ss ${r.seasonsAuto ? 'auto' : ''}" title="${r.seasonsAuto ? '자동 추정 — 눌러서 고치면 팀 전체에 저장돼요' : '팀이 고른 계절'}">${SEASONS.map(s => `<button class="${r.seasons.includes(s) ? 'on' : ''}" onclick="seasonTog(${r.no},'${s}')">${s}</button>`).join('')}</span></td>
+      <td><select class="inp sn-kind ${r.kindAuto ? 'auto' : ''}" onchange="seasonEdit(${r.no},{k:this.value})"><option value="">${r.kindAuto && r.kind ? `추정: ${r.kind === 're' ? '재진행' : '신규'}` : '—'}</option><option value="re" ${!r.kindAuto && r.kind === 're' ? 'selected' : ''}>재진행</option><option value="new" ${!r.kindAuto && r.kind === 'new' ? 'selected' : ''}>신규 업데이트</option></select>
+        <input type="date" class="inp sn-date ${r.dateAuto ? 'auto' : ''}" value="${esc(r.date)}" max="${todayStr(0)}" title="${r.dateAuto ? (r.date ? '카페24 등록일 (자동) — 재진행한 날로 고칠 수 있어요' : '재진행·업데이트한 날을 적어 주세요') : '팀이 적은 날짜'}" onchange="seasonEdit(${r.no},{d:this.value})" /></td>
+      <td class="ctr"><b>${r.n}번</b>${r.on ? '<div><span class="status-badge badge-green">켜짐</span></div>' : r.n ? `<div class="sn-off">${r.offDay ? fmtMD(r.offDay) : seasonWkLabel(r.offWk) + '쯤'} 꺼짐</div>` : '<div class="sn-sub">안 켬</div>'}${ag ? `<div><span class="status-badge ${ag[0]}" style="margin-top:3px;">${ag[1]}</span></div>` : ''}</td>
+      <td class="num">${r.last ? `<b style="color:${myRoasColor(seasonRoas(r.last.v, r.last.sp))};">${seasonPct(seasonRoas(r.last.v, r.last.sp))}</b><div class="sn-sub">${won(r.last.sp)} · ${comma(r.last.p)}건</div>` : '—'}</td>
+      <td class="num">${r.adLy.sp > 0 ? `<b style="color:${myRoasColor(r.adLy.roas)};">${seasonPct(r.adLy.roas)}</b><div class="sn-sub">${won(r.adLy.sp)} · ${comma(r.adLy.p)}건</div>${r.adLy.best.length ? `<div class="sn-sub">${r.adLy.best.map(k => k + '월').join('·')}에 많이 팔림</div>` : ''}` : '<span class="sn-sub">기록 없음</span>'}</td>
+      <td class="num"><b>${comma(r.q4[0])}</b><div class="sn-sub">작년 ${comma(r.q4[1])}</div></td>
+      <td class="sn-rec" style="text-align:left;">${r.allYear ? '<span class="sn-sub">연중 판매</span>' : rc ? `<b>${seasonWkLabel(rc.w - 1)}</b> <span class="sn-sub">${rc.weeks - 1 > 0 ? `${rc.weeks - 1}주 뒤` : rc.weeks - 1 === 0 ? '이번 주' : r.inNow ? '지금 시즌 중' : '지남'}</span><div class="sn-sub">${seasonWkDay(rc.lyW).slice(2, 4)}년 ${seasonWkLabel(rc.lyW)}부터 붙음${rc.instant ? ' · 올리자마자 붙음(더 일찍도 가능)' : ''}</div>` : '<span class="sn-sub">작년 기록 없음</span>'}</td></tr>${season.open === r.no ? seasonDetail(r, D) : ''}`; };
+  const thead = `<thead><tr><th style="text-align:left;">상품</th><th>계절</th><th>구분 · 업데이트 날짜</th><th title="업데이트 날짜 뒤로 광고를 켠 횟수 (날짜가 없으면 최근 26주). 한 주를 통째로 쉬었다 다시 켜면 한 번 더 셉니다">광고 켠 횟수</th><th class="num" title="가장 최근에 켰던 기간의 ROAS (클릭 후 7일)">최근 켠 기간</th><th class="num" title="52~103주 전 광고: ROAS · 지출 · 구매 · 구매가 많았던 달">작년 광고</th><th class="num" title="지난 4주 판매 수량 / 작년 같은 4주">최근 4주 판매</th><th style="text-align:left;" title="작년에 판매가 붙기 시작한 주의 한 주 전">올해 업데이트 추천</th></tr></thead>`;
+  const at = [season.ads.fetched_at, season.sales.fetched_at].filter(Boolean).sort()[0];
+  box.innerHTML = err + (season.sales.partial ? `<div class="info-bar" style="color:#b45309;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> 카페24가 지금 최근 판매를 못 주고 있어요 — 최근 2~3주 판매는 빠져 있을 수 있어요 (${esc(season.sales.partial)})</div>` : '') + (season.ads.partial ? `<div class="info-bar" style="color:#b45309;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> Meta가 지금 최근 기록을 못 주고 있어요 — 최근 2~3주 광고와 켜짐 표시는 빠져 있을 수 있어요 (${esc(season.ads.partial)})</div>` : '')
+    + (season.saveErr && season.pend.size ? `<div class="info-bar" style="color:#b45309;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> 방금 바꾼 ${season.pend.size}개가 아직 저장되지 않았어요 (${esc(season.saveErr)}) <button class="btn-ghost" style="padding:1px 9px;font-size:.68rem;" onclick="seasonSave()">다시 저장</button></div>` : '')
+    + again + head + `<div class="my-h"><b>상품 ${comma(rows.length)}개</b><span>${season.loading ? '<i class="fa-solid fa-spinner fa-spin"></i> 새로 받는 중… ' : ''}${season.saving ? '저장 중… ' : ''}상품을 누르면 주별 판매·광고 기록이 열려요</span></div>
+    <div class="table-wrap"><table class="my-table sn-table">${thead}<tbody>${shown.map(tr).join('') || '<tr><td colspan="8" style="color:#9ca3af;">조건에 맞는 상품이 없어요</td></tr>'}</tbody></table></div>
+    ${rows.length > shown.length ? `<div style="text-align:center;margin-top:10px;"><button class="btn-ghost" onclick="season.limit+=100;renderSeason()">더 보기 (${comma(rows.length - shown.length)}개 남음)</button></div>` : ''}
+    <datalist id="sn-unm">${D.unmatched.map(u => `<option value="${esc(u.name)}">${won(u.sp)} · ROAS ${seasonPct(u.roas)}</option>`).join('')}</datalist>
+    <div class="info-bar" style="margin-top:14px;"><i class="fa-regular fa-clock"></i> <span>${at ? admgrAgo(at) + ' 기준 · ' : ''}<b>보기 전용</b> — 여기서 광고가 켜지거나 꺼지지 않아요 · 계절·구분·날짜는 누가 고치든 팀 전체에 저장 (흐린 값 = 자동 추정) · 광고 켠 횟수 = 업데이트 날짜 뒤로 켠 횟수, 한 주를 통째로 쉬었다 다시 켜면 한 번 더 · 구매·ROAS = 클릭 후 7일 · 작년 = 52~103주 전, 같은 주끼리 비교 · 시즌 중 = 작년 그 주 판매가 최고 주의 30% 이상(작년 기록이 없으면 고른 계절의 달) · 업데이트 추천 = 작년에 판매가 붙기 시작한 주의 한 주 전</span></div>`;
+}
+let seasonQT = 0;
+function seasonQ(v) { season.f.q = v; clearTimeout(seasonQT); seasonQT = setTimeout(() => { season.limit = 100; renderSeason(); const el = $('sn-q'); if (el) { el.focus(); el.setSelectionRange(v.length, v.length); } }, 250); }
+function seasonJump(no) {   // 위 카드 → 표에 그 상품만 남기고 펼친다
+  const r = seasonData().rows.find(x => x.no === no); if (!r) return;
+  season.f = { s: '', k: '', ad: '', q: coreName(r.name) }; season.open = no; renderSeason();
+  const el = $('sn-r-' + no); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}

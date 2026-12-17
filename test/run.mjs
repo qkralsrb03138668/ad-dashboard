@@ -1290,6 +1290,57 @@ test('admgrBoardCalc(12/16): 상품명이 바뀐 세트는 소재 등록 때 저
   assert.equal(on.unmatched.map(x => x.name).join(), '에센셜 원피스', '기록에 없는 줄임 이름은 그대로 연결 안 됨');
   assert.equal(on.rows.length, 1); assert.equal(on.rows[0].no, 7); assert.equal(on.rows[0].sp7, 3e4); assert.equal(on.rows[0].sets, 2);
 });
+console.log('시즌 상품 관리');
+test('season: 주 번호·계절·주 이름', () => {
+  const wk = g('seasonWk'), day = g('seasonWkDay'), lab = g('seasonWkLabel'), som = g('seasonOfMonth');
+  assert.equal(wk('2024-12-30'), 0); assert.equal(wk('2025-01-05'), 0); assert.equal(wk('2025-01-06'), 1); assert.equal(wk('2026-12-17'), 102);
+  assert.equal(day(102), '2026-12-14'); assert.equal(day(102, 6), '2026-12-20'); assert.equal(lab(102), '12월 3주'); assert.equal(lab(46), '11월 3주');
+  assert.equal([1, 2, 3, 5, 6, 8, 9, 11, 12].map(som).join(''), '겨울겨울봄봄여름여름가을가을겨울');
+  const gs = g('seasonGuessOf'), nm = g('seasonName');
+  assert.equal(gs('(2사이즈,여름ver.) 썸머 클레르 블라우스', '2026-04-25').join(), '여름'); assert.equal(gs('에센셜 봄가을 원피스', '2026-01-01').join(), '봄,가을'); assert.equal(gs('멜로우 밴딩 스커트', '2026-10-27').join(), '겨울', '이름에 없으면 등록 45일 뒤');
+  assert.equal(nm('영상_하울 브이 니트 ops 2'), '영상_하울 브이 니트 원피스 2'); assert.equal(nm('소프트 랩ops'), '소프트 랩원피스'); assert.equal(nm('밴딩 체크 페릴 bl'), '밴딩 체크 페릴 블라우스'); assert.equal(nm('blops table'), 'blops table');
+});
+test('seasonRuns: 한 주를 통째로 쉬면 다음 번, 잔돈 주는 안 센다', () => {
+  const f = g('seasonRuns'), m = new Map([[10, { sp: 5e4, p: 1, v: 1e5 }], [11, { sp: 5e4, p: 2, v: 2e5 }], [12, { sp: 500, p: 0, v: 0 }], [13, { sp: 4e4, p: 0, v: 0 }], [20, { sp: 3e4, p: 1, v: 9e4 }]]);
+  const r = f(m); assert.equal(r.map(x => `${x.from}-${x.to}:${x.sp}:${x.p}`).join(' '), '10-11:100000:3 13-13:40000:0 20-20:30000:1');
+  assert.equal(f(new Map()).length, 0);
+});
+test('seasonTagApply: 얹기·비우면 지움·광고 잇기', () => {
+  const f = g('seasonTagApply'), saved = { items: { 1: { s: ['겨울'], k: 're' }, 2: { d: '2026-11-01' } }, links: { 옛이름: 9 } };
+  const r = f(saved, new Map([['i:1', { s: [], k: '', d: '' }], ['i:3', { s: ['봄', '가을'], k: 'new', d: '' }], ['l:옛이름', null], ['l:새이름', 3]]));
+  assert.equal(JSON.stringify(r), JSON.stringify({ items: { 2: { d: '2026-11-01' }, 3: { s: ['봄', '가을'], k: 'new' } }, links: { 새이름: 3 } }));
+  assert.equal(JSON.stringify(saved.items[1]), '{"s":["겨울"],"k":"re"}', '원본은 그대로');
+});
+test('seasonCalc: 켠 횟수·한 번 더·작년 광고·추천 시점·같은 이름 상품 가르기', () => {
+  const f = g('seasonCalc'), today = '2026-12-17';
+  const products = [{ product_no: 1, name: '(울) 알파 코트 (2 colors)', created: '2025-10-01' }, { product_no: 2, name: '베타 니트', created: '2026-11-20' }, { product_no: 3, name: '감마 원피스', created: '2026-10-01' },
+    { product_no: 4, name: '오메가 자켓', created: '2026-12-01' }, { product_no: 5, name: '(기모ver.) 델타 블라우스', created: '2025-01-01' }, { product_no: 6, name: '델타 블라우스 (2 colors)', created: '2025-01-01' }];
+  const sr = []; [60, 50, 40, 30, 20, 10, 5].forEach((q, i) => sr.push([i, 1, q])); [5, 10, 20, 40, 60, 80, 70].forEach((q, i) => sr.push([44 + i, 1, q])); [10, 20, 30, 40, 50, 60].forEach((q, i) => sr.push([96 + i, 1, q]));
+  sr.push([100, 5, 50], [70, 6, 50]);
+  const sales = { names: { 1: '(울) 알파 코트 (2 colors)', 7: '옛날 코트' }, rows: sr };
+  const sets = [['s0', '알파 코트_R1_다나대표_79_261020_test'], ['s1', '영상_알파 코트'], ['s2', '베타 니트_R1_다나대표_30_261121_test'], ['s3', '감마 원피스_R1_다나대표_30_261012_test'], ['s4', '오메가 자켓_R1_다나대표_30_261205_test'],
+    ['s5', '델타 블라우스_R1_다나대표_30_261101_test'], ['s6', '영상_제타 팬츠'], ['s7', '옛날 코트 영상']];
+  const rows = [[92, 0, 5e4, 1, 1e5], [93, 0, 4e4, 1, 8e4], [47, 1, 1e5, 10, 6e5], [48, 1, 1e5, 10, 6e5], [98, 2, 3e4, 1, 3e4], [99, 2, 2e4, 0, 0], [92, 3, 2e4, 0, 2e4], [95, 3, 2e4, 0, 2e4],
+    [101, 4, 5e4, 5, 5e5], [100, 5, 1e4, 1, 5e4], [70, 5, 1e4, 1, 5e4], [90, 6, 4e4, 0, 0], [10, 7, 5e4, 2, 1e5]];
+  const ads = { sets, rows, live: [['s4', '오메가 자켓_R1_다나대표_30_261205_test']], off: { s0: '2026-11-02T03:00:00Z' } };
+  const R = f({ products, sales, ads, tags: {} }, today), by = no => R.rows.find(r => r.no === no);
+  assert.equal(R.cur, 102);
+  const a = by(1);   // 작년 겨울에 팔린 재진행 상품 — 10월(시즌 전)에 한 번 켰다 약해서 꺼짐 → 지금(12월) 한 번 더
+  assert.equal(a.seasons.join(), '겨울'); assert.equal(a.kind, 're'); assert.equal(a.date, ''); assert.equal(a.n, 1); assert.equal(a.on, false); assert.equal(a.offDay, '2026-11-02');
+  assert.equal(a.again, 'now'); assert.equal(a.inNow, true); assert.equal(a.adLy.sp, 2e5); assert.equal(a.adLy.roas, 6); assert.equal(a.adLy.best.join(), '11,12');
+  assert.equal(a.q4.join(), '180,200'); assert.equal(a.rec.lyW, 46); assert.equal(a.rec.w, 98); assert.equal(a.rec.instant, false);
+  const b = by(2);   // 작년 기록 없는 신상 — 11월에 올려 바로 켰다 약함 → 계절(겨울, 등록 한 달 뒤 기준)이 되면 한 번 더
+  assert.equal(b.seasons.join(), '겨울'); assert.equal(b.seasonsAuto, true); assert.equal(b.kind, 'new'); assert.equal(b.date, '2026-11-20'); assert.equal(b.again, 'now'); assert.equal(b.offWk, 99); assert.equal(b.rec, null);
+  assert.equal(by(3).n, 2); assert.equal(by(3).again, 'used', '두 번 켜서 둘 다 약하면 기회 다 씀');
+  assert.equal(by(4).on, true); assert.equal(by(4).again, ''); assert.equal(by(4).n, 1);
+  assert.equal(by(5).adTy.sp, 1e4, '같은 핵심명 — 그 주에 팔린 쪽(기모)'); assert.equal(by(6).adTy.sp, 1e4, '여름엔 일반 쪽');
+  assert.equal(by(7).selling, false, '지금 안 팔아도 작년에 광고한 상품은 줄로'); assert.equal(by(7).adLy.sp, 5e4);
+  assert.equal(R.unmatched.map(u => u.name + ':' + u.sp).join(), '제타 팬츠:40000');
+  // 팀이 계절을 봄으로 고치면 → 봄이 되면 한 번 더 · 안 이어진 광고를 상품에 잇기
+  const R2 = f({ products, sales, ads, tags: { items: { 2: { s: ['봄'], k: 're', d: '2026-11-22' } }, links: { 제타팬츠: 3 } } }, today), b2 = R2.rows.find(r => r.no === 2);
+  assert.equal(b2.again, 'wait'); assert.equal(g('seasonWkLabel')(b2.next), '3월 1주'); assert.equal(b2.kind, 're'); assert.equal(b2.kindAuto, false); assert.equal(b2.date, '2026-11-22');
+  assert.equal(R2.unmatched.length, 0); assert.equal(R2.rows.find(r => r.no === 3).adTy.sp, 8e4);
+});
 console.log(`\n모두 통과 (${n}개)`);
 
 function loadSource() {

@@ -733,6 +733,53 @@ async function offDatesAdvance(c: Creds, steps = 2, reset = false): Promise<{ of
   }
   return { off, reon, upto: new Date(upto).toISOString(), caught: upto >= now - 60_000 };
 }
+/* 시즌 상품 관리 (2026-12-17 사용자 요청: 재진행·시즌 상품을 계절별로 보고, 광고 켠 횟수·작년 광고 효율을 한 줄로)
+   세트 × 주(월요일 시작) 지출·클릭 7일 구매·전환값을 2024-12-30 주부터 shared_state 'season_ads'에 쌓는다 — { upto: 다음에 굳힐 주 번호, sets: [[id, 이름]], rows: [[주, 세트 순번, 지출, 구매, 전환값]] }.
+   끝난 지 8일 넘은 주만 굳혀 저장(클릭 7일 기여가 다 들어온 뒤) · 그 뒤 주는 매번 새로 받아 응답에만 얹는다. 한 번에 steps 구간(4주)씩만 따라잡는다 — 처음엔 여러 번 불러야 끝까지 온다.
+   지운·보관한 세트도 포함(작년 세트는 대부분 지워져 있다). */
+const SEASON_BASE = "2024-12-30", SEASON_CHUNK = 4;
+const SEASON_ST = ["ACTIVE", "PAUSED", "DELETED", "ARCHIVED", "CAMPAIGN_PAUSED", "IN_PROCESS", "WITH_ISSUES"];
+const seasonWeekOf = (day: string) => Math.floor((Date.parse(`${day}T12:00:00Z`) - Date.parse(`${SEASON_BASE}T12:00:00Z`)) / (7 * 86400_000));
+async function seasonFetch(c: Creds, w0: number, w1: number, today: string): Promise<[number, string, string, number, number, number][]> {   // [주, 세트 id, 이름, 지출, 구매, 전환값]
+  const since = addDays(SEASON_BASE, w0 * 7), end = addDays(SEASON_BASE, w1 * 7 + 6), until = end > today ? today : end;
+  const rows = await graphGetAll(`${c.account}/insights`, { level: "adset", time_increment: "7", time_range: JSON.stringify({ since, until }),
+    filtering: JSON.stringify([{ field: "adset.effective_status", operator: "IN", value: SEASON_ST }]),
+    action_attribution_windows: JSON.stringify(["7d_click", "default"]), fields: "adset_id,adset_name,spend,actions,action_values", limit: "500" }, c.token, 40);
+  return rows.map((r) => [seasonWeekOf(String(r.date_start ?? since)), String(r.adset_id ?? ""), String(r.adset_name ?? ""), Math.round(num(r.spend)), pickPurchase(r.actions, "7d_click"), Math.round(pickPurchase(r.action_values, "7d_click"))] as [number, string, string, number, number, number])
+    .filter((r) => r[1] && r[3] > 0);
+}
+async function seasonHist(c: Creds, today: string, steps: number) {
+  type St = { upto?: number; sets?: [string, string][]; rows?: number[][] };
+  const r0 = await dbRest("shared_state?key=eq.season_ads&select=data");
+  const st = ((r0.ok ? (await r0.json())[0]?.data : null) ?? {}) as St;
+  const sets = [...(st.sets ?? [])], rows = [...(st.rows ?? [])], idx = new Map(sets.map((x, i) => [x[0], i]));
+  const put = (list: number[][], f: [number, string, string, number, number, number][]) => { for (const [w, id, name, sp, p, v] of f) {
+    let i = idx.get(id); if (i == null) { i = sets.length; sets.push([id, name]); idx.set(id, i); } else if (name) sets[i][1] = name;   // 이름은 가장 최근 것
+    list.push([w, i, sp, p, v]); } };
+  const last = seasonWeekOf(addDays(today, -14));   // 이 주까지는 끝난 지 8일이 넘었다 (주 끝 = 시작 + 6)
+  let upto = st.upto ?? 0, moved = false;
+  for (let k = 0; k < steps && upto <= last; k++) {
+    const w1 = Math.min(upto + SEASON_CHUNK - 1, last);
+    put(rows, await seasonFetch(c, upto, w1, today)); upto = w1 + 1; moved = true;
+  }
+  if (moved) { const ver = new Date().toISOString();
+    const r = await dbRest("shared_state?on_conflict=key", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({ key: "season_ads", data: { upto, sets, rows }, ver, updated_by: "meta-ads", updated_at: ver }) });
+    if (!r.ok) throw new Error(`시즌 기록 저장 실패 ${r.status}`); }
+  const caught = upto > last, all = [...rows];
+  let live: [string, string][] = [], off: Record<string, string> = {};
+  let partial = "";
+  if (caught) try {   // 다 따라잡은 뒤에만: 아직 안 굳힌 최근 주 + 지금 켜진 세트 + 꺼진 날짜. Meta가 못 주면 쌓아 둔 기록만이라도 (partial)
+    const [tail, on, od] = await Promise.all([seasonFetch(c, upto, seasonWeekOf(today), today),
+      graphGetAll(`${c.account}/adsets`, { fields: "id,name", limit: "500", filtering: JSON.stringify([{ field: "effective_status", operator: "IN", value: ["ACTIVE"] }]) }, c.token, 6),
+      dbRest("shared_state?key=eq.set_off_dates&select=data")]);
+    put(all, tail);
+    live = on.map((x) => [String(x.id), String(x.name ?? "")] as [string, string]);
+    const o = ((od.ok ? (await od.json())[0]?.data?.off : null) ?? {}) as Record<string, string>;
+    for (const [id] of sets) if (o[id]) off[id] = o[id];
+  } catch (e) { if (isRateLimit(e)) throw e; partial = String((e as Error)?.message ?? e).slice(0, 160); }
+  return { base: SEASON_BASE, upto, caught, sets, rows: all, live, off, ...(partial ? { partial } : {}), fetched_at: new Date().toISOString() };
+}
 async function buildMycre(c: Creds, today: string, camps: { id: string; name: string }[] = [], ace: AceRule = ACE_DEFAULT, range: MyRange | null = null, all = false) {
   type R = Record<string, unknown>;
   let ads: R[];
@@ -1431,6 +1478,18 @@ async function handle(req: Request): Promise<Response> {
     // ═══ 시간대별 성과 (원본 hourlystats) — 예산 변경 '영향 분석'용: 어제~오늘 시간별 지출·구매 ═══
     // breakdowns=hourly_stats_aggregated_by_advertiser_time_zone = 광고계정 시간대(한국) 기준 시간 버킷. time_increment=1로 날짜 분리 → 최대 48행. 5분 캐시.
     // ── 상품 일별 이력 (2026-10-26, 읽기 전용): 광고 이름에 q가 들어간 광고의 일별 지출·구매 + 캠페인 예산 방식(CBO/ABO) — CBO vs ABO 이력 분석용. 지난 기간은 24시간 캐시
+    /* 시즌 상품 관리 — 세트 × 주 광고 기록 (seasonHist 주석 참고). 로그인한 누구나(상품팀·컨텐츠마케터가 같이 본다 — 지출·ROAS는 내 소재 성과에서 이미 보임). 3시간 캐시, 따라잡는 중엔 캐시 안 함 */
+    if (action === "seasonhist") {
+      const today = seoulToday(), cacheKey = `meta:seasonhist:v1:${today}`;
+      const steps = Math.min(4, Math.max(1, Number(url.searchParams.get("steps")) || 2));
+      const pre = await metaPre(cacheKey, 3 * 3600_000);
+      if (pre) return pre;
+      let body;
+      try { body = await seasonHist(c, today, steps); }
+      catch (e) { return await staleOr(e, [cacheKey, `meta:seasonhist:v1:${addDays(today, -1)}`]); }
+      if (body.caught && !body.partial) await cacheSet(cacheKey, body);
+      return json(body);
+    }
     if (action === "proddaily") {
       const q = (url.searchParams.get("q") ?? "").normalize("NFC").trim();
       const since = url.searchParams.get("since") ?? "", until = url.searchParams.get("until") ?? "";

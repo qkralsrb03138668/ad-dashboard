@@ -281,7 +281,7 @@ Deno.serve(async (req) => {
     // ── 인증: meta-ads와 동일한 DASH_KEY(x-dash-key) — 이식 패키지의 x-api-key 어댑터를 이걸로 교체 ──
     // 상품 목록은 마케터도(소재 등록 매칭용), 매출 데이터는 관리자만
     const me = await getAuth(req); if (!me) return json({ error: "로그인이 필요합니다" }, 401);
-    if (!["products", "stock", "copy_get", "copy_generate", "copy_save", "copy_facts"].includes(action) && me.role !== "admin" && !canMenu(me, "perf")) return json({ error: "권한이 없습니다 (판매 성과 메뉴 허용 필요)" }, 403);
+    if (!["products", "stock", "copy_get", "copy_generate", "copy_save", "copy_facts", "weeksales"].includes(action) && me.role !== "admin" && !canMenu(me, "perf")) return json({ error: "권한이 없습니다 (판매 성과 메뉴 허용 필요)" }, 403);
 
     // ── 저장 기록(perf_archive) CRUD — 카페24 토큰이 없어도 되므로 토큰 확보보다 먼저 처리 ──
     if (action === "archive_list") {
@@ -441,6 +441,40 @@ Deno.serve(async (req) => {
         for (const v of list(await get("/visitors/view", { start_date: d, end_date: d, format_type: "hour" }))) row(d, num(v.hour))[3] += num(v.visit_count);
       }
       return respond({ period: { start: s, end: e }, rows: [...R].map(([k, r]) => { const [d, h] = k.split("|"); return [d, Number(h), ...r]; }) });
+    }
+
+    /* ── 시즌 상품 관리 (2026-12-17): 상품 × 주(월요일 시작) 판매 수량 — 금액 없음, 로그인한 누구나(상품팀·컨텐츠마케터) ──
+       2024-12-30 주부터 shared_state 'season_sales' { upto: 다음에 굳힐 주 번호, names: { 상품번호: 이름 }, rows: [[주, 상품번호, 수량]] } 에 쌓는다.
+       끝난 지 8일 넘은 주만 굳혀 저장 · 그 뒤 주는 매번 새로 받아 응답에만 얹는다. 한 번에 steps 주씩만 따라잡는다 (meta-ads seasonhist와 같은 주 번호) */
+    if (action === "weeksales") {
+      const BASE = Date.parse("2024-12-30T00:00:00Z"), wkDay = (w: number, d = 0) => ymd(BASE + (w * 7 + d) * dayMs);
+      const today = ymd(Date.now() + 9 * 3600_000), weekOf = (day: string) => Math.floor((Date.parse(`${day}T00:00:00Z`) - BASE) / (7 * dayMs));
+      const steps = Math.min(12, Math.max(1, Number(url.searchParams.get("steps")) || 6));
+      const hit = await fromCache(); if (hit) return json(hit);
+      const r0 = await dbRest("shared_state?key=eq.season_sales&select=data");
+      const st = ((r0.ok ? (await r0.json())[0]?.data : null) ?? {}) as { upto?: number; names?: Record<string, string>; rows?: number[][] };
+      const names = { ...(st.names ?? {}) }, rows = [...(st.rows ?? [])];
+      const week = async (w: number, into: number[][]) => {
+        const end = wkDay(w, 6), q = new Map<number, number>();
+        for (const r of await collectData("/products/sales", "sales", new URLSearchParams({ mall_id: MALL_ID, start_date: wkDay(w), end_date: end > today ? today : end }), token)) {
+          const no = Number(r.product_no); if (!no) continue;
+          q.set(no, (q.get(no) ?? 0) + num(r.order_product_count)); if (r.product_name) names[no] = String(r.product_name);
+        }
+        for (const [no, n] of q) if (n > 0) into.push([w, no, n]);
+      };
+      const last = weekOf(ymd(Date.parse(`${today}T00:00:00Z`) - 14 * dayMs));
+      let upto = st.upto ?? 0, moved = false;
+      for (let k = 0; k < steps && upto <= last; k++) { await week(upto, rows); upto++; moved = true; }
+      if (moved) { const ver = new Date().toISOString();
+        const r = await dbRest("shared_state?on_conflict=key", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify({ key: "season_sales", data: { upto, names, rows }, ver, updated_by: "cafe24-perf", updated_at: ver }) });
+        if (!r.ok) return json({ error: `시즌 판매 기록 저장 실패 ${r.status}` }, 500); }
+      const caught = upto > last, all = [...rows];
+      let partial = "";
+      if (caught) try { for (let w = upto; w <= weekOf(today); w++) await week(w, all); }
+        catch (e) { partial = String((e as Error)?.message ?? e).slice(0, 160); }   // 최근 주를 못 받아도 쌓아 둔 기록은 준다
+      const body = { base: "2024-12-30", upto, caught, names, rows: all, ...(partial ? { partial } : {}), fetched_at: new Date().toISOString() };
+      return caught && !partial ? respond(body) : json(body);   // 따라잡는 중·일부만 받은 때는 캐시하지 않는다 (다음 호출이 이어서 받게)
     }
 
     if (action === "performance") {
