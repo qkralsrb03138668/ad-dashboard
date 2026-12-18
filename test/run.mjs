@@ -1343,6 +1343,14 @@ test('seasonCalc: 켠 횟수·한 번 더·작년 광고·추천 시점·같은 
   assert.equal(o.nOn + '/' + o.sets.length, '2/3'); assert.equal(o.on, true); assert.equal(o.firstDay, '2026-11-23', 's8: 만든 주(98)와 처음 지출 주(99)가 달라 그 주 월요일'); assert.equal(o.firstX, false);
   assert.equal(o.sets.map(u => [u.id, u.from, u.fromX ? 'x' : '~', u.live ? 'on' : u.off || 'w' + u.offWk].join(' ')).join(' | '), 's8 2026-11-23 ~ 2026-12-10 | s4 2026-12-08 x on | s9 2026-12-16 x on');
   assert.equal(a.sets.length, 1, '작년 세트(s1)는 빼고 최근 26주 세트만'); assert.equal(a.sets[0].off, '2026-11-02'); assert.equal(a.firstDay, '2026-10-05'); assert.equal(a.nOn, 0);
+  assert.equal([o.nMain, o.nMainOn, o.nTest, o.nTestOn].join(), '0,0,3,2', '이름 끝이 _test면 테스트 세트'); assert.equal([a.nMain, a.nTest].join(), '0,1'); assert.equal(g('seasonIsTest')('알파 코트_R2_착용컷_24_261124 [→상품CBO_알파 코트_261216]'), false);
+  // 다시 켤 날짜·처리 표시(12/18): 시즌 중 = 꺼진 날 + 14일 · 시즌 전 = 시즌 시작 주 · 팀이 적은 날짜가 먼저 · 켜진 상품엔 없음 · 가장 최근 켠 기간보다 먼저 남긴 표시는 지난 일
+  assert.equal(a.re.day, '2026-11-16'); assert.equal(a.re.auto, true); assert.equal(g('seasonReTxt')(a.re, R.cur), '이번 주'); assert.equal(b.re.day, '2026-12-13', '꺼진 날을 모르면 마지막으로 지출이 잡힌 주의 일요일 + 14일');
+  assert.equal(by(4).re, null, '켜져 있으면 없음'); assert.equal(by(3).re, null, '두 번 다 켜 본 상품은 자동 날짜 없음'); assert.equal(a.st, '');
+  const RM = f({ products, sales, ads, tags: { items: { 1: { st: 'no', rd: '2026-12-28', m: '소재 다시 찍기', by: '김도희', at: '2026-12-01T03:00:00Z' }, 2: { st: 'go', at: '2026-09-01T00:00:00Z' }, 3: { rd: '2026-12-30', at: '2026-12-10T00:00:00Z' }, 4: { st: 'prep', m: '메모만' } } } }, today), bm = no => RM.rows.find(r => r.no === no);
+  assert.equal([bm(1).st, bm(1).stBy, bm(1).re.day, bm(1).re.auto, bm(1).memo].join(), 'no,김도희,2026-12-28,false,소재 다시 찍기'); assert.equal(g('seasonReTxt')(bm(1).re, RM.cur), '12/28'); assert.equal(g('seasonReTxt')({ wk: 103, day: '2026-12-21' }, 102), '다음 주 (12/21)');
+  assert.equal(bm(2).st, '', '9월에 남긴 표시 — 그 뒤 11월에 다시 켰으니 지난 일'); assert.equal(bm(2).re.auto, true); assert.equal(bm(3).re.day, '2026-12-30', '자동 날짜가 없는 상품도 팀이 적으면 할 일'); assert.equal(bm(4).st, '', '켜진 상품의 표시는 안 본다'); assert.equal(bm(4).memo, '메모만');
+  assert.equal(JSON.stringify(g('seasonTagApply')({}, new Map([['i:9', { s: [], k: '', st: 'go', rd: '', m: '', by: '김', at: 'T' }], ['i:8', { m: '메모', by: '김', at: 'T' }]])).items), '{"8":{"m":"메모"},"9":{"st":"go","at":"T","by":"김"}}', '누가·언제는 표시·날짜에만');
   // 옷 분류(12/18): 대분류 › 중분류 — 중분류에만 있어도 그 대분류, 세트는 대분류 둘, 분류에 없으면 빈 목록
   const cats = { cats: [{ no: 24, name: 'OUTER', parent: 0 }, { no: 30, name: 'Jacket/Coat', parent: 24 }, { no: 31, name: 'Cardigan/Zip-up', parent: 24 }, { no: 25, name: 'TOP', parent: 0 }, { no: 55, name: 'knit', parent: 25 }, { no: 27, name: 'ACC', parent: 0 }],
     map: { 1: [24, 30], 2: [55], 3: [24, 31, 25], 4: [27] } };
