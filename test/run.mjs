@@ -1351,6 +1351,14 @@ test('seasonCalc: 켠 횟수·한 번 더·작년 광고·추천 시점·같은 
   assert.equal([bm(1).st, bm(1).stBy, bm(1).re.day, bm(1).re.auto, bm(1).memo].join(), 'no,김도희,2026-12-28,false,소재 다시 찍기'); assert.equal(g('seasonReTxt')(bm(1).re, RM.cur), '12/28'); assert.equal(g('seasonReTxt')({ wk: 103, day: '2026-12-21' }, 102), '다음 주 (12/21)');
   assert.equal(bm(2).st, '', '9월에 남긴 표시 — 그 뒤 11월에 다시 켰으니 지난 일'); assert.equal(bm(2).re.auto, true); assert.equal(bm(3).re.day, '2026-12-30', '자동 날짜가 없는 상품도 팀이 적으면 할 일'); assert.equal(bm(4).st, '', '켜진 상품의 표시는 안 본다'); assert.equal(bm(4).memo, '메모만');
   assert.equal(JSON.stringify(g('seasonTagApply')({}, new Map([['i:9', { s: [], k: '', st: 'go', rd: '', m: '', by: '김', at: 'T' }], ['i:8', { m: '메모', by: '김', at: 'T' }]])).items), '{"8":{"m":"메모"},"9":{"st":"go","at":"T","by":"김"}}', '누가·언제는 표시·날짜에만');
+  // 성적표(12/18): 두 번 켠 상품의 1차 vs 2차 — 한 번에 3만 원 미만 쓴 기간은 비교 안 함 · 이어진 비율 · 상품 없는 광고(-1)
+  const sc = g('seasonScore'), run = (from, sp, v) => ({ from, to: from, sp, p: 1, v });
+  const S = sc([{ no: 1, name: 'A', mine: [run(90, 5e4, 1e5), run(95, 8e4, 4e5)] }, { no: 2, name: 'B', mine: [run(90, 5e4, 1e5), run(95, 4e4, 1e5)] }, { no: 3, name: 'C', mine: [run(90, 5e4, 3e5), run(95, 9e4, 1e5)] }, { no: 4, name: 'D', mine: [run(90, 5e4, 1e5), run(95, 2e4, 9e5)] }, { no: 5, name: 'E', mine: [run(90, 5e4, 1e5)] }]);
+  assert.equal(S.list.map(x => x.no + x.res).join(), '3good,1saved,2both', '2차 지출 큰 순 · 3만 원 미만(D)·한 번만(E)은 빠짐'); assert.equal([S.sum.n, S.sum.saved, S.sum.roasA, S.sum.roasB.toFixed(2)].join(), '2,1,2,4.17');
+  const S2 = sc([{ no: 1, name: 'A', mine: [run(60, 5e4, 1e5), run(95, 8e4, 4e5)] }, { no: 2, name: 'B', mine: [run(90, 5e4, 1e5), run(95, 4e4, 1e5)] }]); assert.equal([S2.list.find(x => x.no === 1).far, S2.sum.n, S2.sum.saved, S2.sum.nearN, S2.sum.nearSaved].join(), 'true,2,1,1,0', '20주 넘게 쉬었으면 다른 시즌');
+  assert.equal(sc(R.rows).list.length, 0, '감마 원피스는 두 번 켰지만 한 번에 2만 원이라 비교 안 함');
+  assert.equal(JSON.stringify(R.cover), '{"all":540000,"hit":500000,"none":0}'); const RN = f({ products, sales, ads, tags: { links: { 제타팬츠: -1 } } }, today);
+  assert.equal(JSON.stringify(RN.cover), '{"all":540000,"hit":500000,"none":40000}'); assert.equal(RN.unmatched.length, 0); assert.equal(RN.rows.some(r => r.no === -1), false, '상품 없는 광고는 줄로 안 나온다');
   // 옷 분류(12/18): 대분류 › 중분류 — 중분류에만 있어도 그 대분류, 세트는 대분류 둘, 분류에 없으면 빈 목록
   const cats = { cats: [{ no: 24, name: 'OUTER', parent: 0 }, { no: 30, name: 'Jacket/Coat', parent: 24 }, { no: 31, name: 'Cardigan/Zip-up', parent: 24 }, { no: 25, name: 'TOP', parent: 0 }, { no: 55, name: 'knit', parent: 25 }, { no: 27, name: 'ACC', parent: 0 }],
     map: { 1: [24, 30], 2: [55], 3: [24, 31, 25], 4: [27] } };

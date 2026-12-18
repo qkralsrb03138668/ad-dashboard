@@ -1076,6 +1076,12 @@ summary::-webkit-details-marker { display: none; }
 #sec-season .my-period .inp { padding: 5px 9px; background: #fff; font-size: .8rem; width: auto; }
 #sec-season .my-h { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 16px 0 10px; } #sec-season .my-h b { font-size: .95rem; color: #1e1b4b; } #sec-season .my-h span { font-size: .74rem; color: #6b7280; }
 #sec-season .sn-sub { font-size: .68rem; color: #6b7280; font-weight: 400; }
+/* 성적표 · 한꺼번에 잇기 · 품절 · 엑셀 (2026-12-18) */
+#sec-season .sn-tools { margin-left: auto; display: inline-flex; gap: 6px; flex-wrap: wrap; } #sec-season .sn-panel { border: 1px solid #e0e7ff; background: #fafbff; border-radius: 12px; padding: 12px 14px; margin: 4px 0 16px; }
+#sec-season .sn-score-sum { font-size: .78rem; color: #374151; margin: 2px 0 10px; } #sec-season .sn-score-sum b { color: #1e1b4b; } #sec-season .sn-score th { white-space: nowrap; } #sec-season .sn-score thead th { position: sticky; top: 0; background: #f8fafc; }
+#sec-season .sn-linkt td { text-align: center; } #sec-season .sn-linkt td.num { text-align: right; } #sec-season .sn-linkt .inp { width: 220px; padding: 3px 7px; font-size: .72rem; background: #fff; }
+#sec-season .sn-linked { margin-top: 12px; font-size: .7rem; color: #6b7280; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } #sec-season .sn-linked span { background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; padding: 2px 7px; } #sec-season .sn-linked a { cursor: pointer; color: #b91c1c; margin-left: 4px; }
+#sec-season .sn-stock { font-size: .6rem; padding: 0 5px; margin: 0 4px 0 0; vertical-align: 1px; } #sec-season .sn-prod .sn-stock { margin: 0 0 0 4px; }
 /* 이번 주 할 일 · 다시 켜기 · 처리 표시 (2026-12-18) */
 #sec-season .sn-todo-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 8px; } #sec-season .sn-todo-h > b { font-size: .8rem; color: #7c2d12; white-space: nowrap; } #sec-season .sn-todo-h .sn-sub { flex: 1; min-width: 260px; }
 #sec-season .sn-acts { display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap; } #sec-season .sn-acts button { border: 1px solid #e5e7eb; background: #fff; color: #4b5563; border-radius: 6px; padding: 2px 7px; font-family: inherit; font-size: .66rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
