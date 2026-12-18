@@ -1336,6 +1336,11 @@ test('seasonCalc: 켠 횟수·한 번 더·작년 광고·추천 시점·같은 
   assert.equal(by(5).adTy.sp, 1e4, '같은 핵심명 — 그 주에 팔린 쪽(기모)'); assert.equal(by(6).adTy.sp, 1e4, '여름엔 일반 쪽');
   assert.equal(by(7).selling, false, '지금 안 팔아도 작년에 광고한 상품은 줄로'); assert.equal(by(7).adLy.sp, 5e4);
   assert.equal(R.unmatched.map(u => u.name + ':' + u.sp).join(), '제타 팬츠:40000');
+  // 옷 분류(12/18): 대분류 › 중분류 — 중분류에만 있어도 그 대분류, 세트는 대분류 둘, 분류에 없으면 빈 목록
+  const cats = { cats: [{ no: 24, name: 'OUTER', parent: 0 }, { no: 30, name: 'Jacket/Coat', parent: 24 }, { no: 31, name: 'Cardigan/Zip-up', parent: 24 }, { no: 25, name: 'TOP', parent: 0 }, { no: 55, name: 'knit', parent: 25 }, { no: 27, name: 'ACC', parent: 0 }],
+    map: { 1: [24, 30], 2: [55], 3: [24, 31, 25], 4: [27] } };
+  const RC = f({ products, sales, ads, tags: {}, cats }, today), cs = no => RC.rows.find(r => r.no === no).cat.map(m => m.name + (m.subs.length ? '>' + m.subs.map(x => x.name).join('+') : '')).join(' | ');
+  assert.equal(cs(1), 'OUTER>Jacket/Coat'); assert.equal(cs(2), 'TOP>knit'); assert.equal(cs(3), 'OUTER>Cardigan/Zip-up | TOP'); assert.equal(cs(4), 'ACC'); assert.equal(cs(5), ''); assert.equal(by(1).cat.length, 0, '분류를 못 받았으면 빈 목록');
   // 팀이 계절을 봄으로 고치면 → 봄이 되면 한 번 더 · 안 이어진 광고를 상품에 잇기
   const R2 = f({ products, sales, ads, tags: { items: { 2: { s: ['봄'], k: 're', d: '2026-11-22' } }, links: { 제타팬츠: 3 } } }, today), b2 = R2.rows.find(r => r.no === 2);
   assert.equal(b2.again, 'wait'); assert.equal(g('seasonWkLabel')(b2.next), '3월 1주'); assert.equal(b2.kind, 're'); assert.equal(b2.kindAuto, false); assert.equal(b2.date, '2026-11-22');

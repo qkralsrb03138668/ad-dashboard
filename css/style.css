@@ -1076,6 +1076,7 @@ summary::-webkit-details-marker { display: none; }
 #sec-season .my-period .inp { padding: 5px 9px; background: #fff; font-size: .8rem; width: auto; }
 #sec-season .my-h { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 16px 0 10px; } #sec-season .my-h b { font-size: .95rem; color: #1e1b4b; } #sec-season .my-h span { font-size: .74rem; color: #6b7280; }
 #sec-season .sn-sub { font-size: .68rem; color: #6b7280; font-weight: 400; }
+#sec-season .sn-cat { font-size: .66rem; color: #4338ca; font-weight: 600; margin-top: 1px; }   /* 옷 분류 — 대분류 › 중분류 (2026-12-18) */
 #sec-season .sn-table td { vertical-align: middle; padding-left: 8px; padding-right: 8px; } #sec-season .sn-table th { padding-left: 8px; padding-right: 8px; } #sec-season .sn-table td.sn-rec { white-space: normal; min-width: 150px; max-width: 190px; } #sec-season .sn-table tr.sn-open > td { background: #f5f6fb; }
 #sec-season .sn-prod { display: flex; align-items: center; gap: 10px; cursor: pointer; min-width: 170px; max-width: 230px; white-space: normal; } #sec-season .sn-prod b { font-size: .8rem; word-break: keep-all; } #sec-season .sn-prod:hover b { color: #4f46e5; }
 #sec-season .sn-prod img, #sec-season .sn-noimg { width: 38px; height: 48px; object-fit: cover; border-radius: 6px; background: #eef0f5; flex: none; display: block; }

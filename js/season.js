@@ -4,6 +4,7 @@
    재료 (전부 주 단위 — 월요일 시작, 2024-12-30 주 = 0번):
      · meta-ads seasonhist  = 세트 × 주 지출·클릭 7일 구매·전환값 + 지금 켜진 세트 + 꺼진 날짜
      · cafe24-perf weeksales = 상품 × 주 판매 수량 (금액 없음)  · cafe24-perf products = 지금 파는 상품(등록일·썸네일)
+     · cafe24-perf prodcats  = 쇼핑몰 메뉴의 옷 분류 — 대분류 5개(OUTER·ONE-PIECE·TOP·BOTTOM·ACC)와 그 중분류, 상품별 분류 (2026-12-18)
      · client-log shared_state 'season_tags' { items: { 상품번호: { s:[계절], k:'re'|'new', d:'YYYY-MM-DD' } }, links: { 광고 이름 키: 상품번호 } } — 팀이 같이 고친다
    작년 = 52~103주 전, 올해 = 최근 52주 (같은 주끼리 나란히). 작년 i번째 주는 '앞으로 i+1주 뒤'의 예고편으로도 쓴다(52주 주기).
    세트 → 상품: 세트 이름에 상품명(괄호 뺀 핵심)이 들어 있으면 그 상품. 같은 핵심명을 쓰는 상품이 여럿(기모ver.·일반)이면 그 주에 더 팔린 쪽.
@@ -74,6 +75,9 @@ function seasonCalc(D, today = todayStr(0)) {
   const kst = iso => new Date(Date.parse(iso) + 9 * 3600e3).toISOString().slice(0, 10);
   const sumW = (m, a, b) => { const o = { sp: 0, p: 0, v: 0 }; if (m) for (const [w, x] of m) if (w >= a && w <= b) { o.sp += x.sp; o.p += x.p; o.v += x.v; } return { ...o, roas: seasonRoas(o.v, o.sp) }; };
 
+  // 옷 분류 (2026-12-18): 상품이 든 대분류마다 { no, name, subs:[{ no, name }] } — 중분류에만 들어 있어도 그 대분류로 본다. 세트 상품은 대분류가 둘일 수 있다
+  const CL = (D.cats && D.cats.cats) || [], cmap = (D.cats && D.cats.map) || {};
+  const catOf = no => { const has = new Set(cmap[no] || []); return CL.filter(c => !c.parent).map(m => ({ no: m.no, name: m.name, subs: CL.filter(c => c.parent === m.no && has.has(c.no)).map(c => ({ no: c.no, name: c.name })) })).filter(m => has.has(m.no) || m.subs.length); };
   const cand = new Map(); for (const p of D.products || []) cand.set(p.product_no, { ...p, selling: true });
   for (const [no, m] of adW) if (!cand.has(no) && names[no] && sumW(m, ly0, ly0 + 51).sp > 0) cand.set(no, { product_no: no, name: names[no], image: '', created: '', selling: false });   // 지금은 안 팔아도 작년에 광고한 상품
 
@@ -116,7 +120,7 @@ function seasonCalc(D, today = todayStr(0)) {
     const adLy = sumW(m, ly0, ly0 + 51), adTy = sumW(m, ty0, cur), mon = {};
     if (m) for (const [w, x] of m) if (w >= ly0 && w <= ly0 + 51 && x.p > 0) { const k = +seasonWkDay(w, 3).slice(5, 7); mon[k] = (mon[k] || 0) + x.p; }
     const mx = Math.max(0, ...Object.values(mon)), best = Object.keys(mon).map(Number).filter(k => mon[k] >= mx * 0.6).sort((a, b) => mon[b] - mon[a]).slice(0, 2);
-    return { no, name: p.name, image: p.image || '', created: p.created || '', selling: p.selling, seasons, seasonsAuto: !(t.s && t.s.length), kind: t.k || kindAuto, kindAuto: !t.k, date, dateAuto: !t.d,
+    return { no, name: p.name, image: p.image || '', created: p.created || '', selling: p.selling, cat: catOf(no), seasons, seasonsAuto: !(t.s && t.s.length), kind: t.k || kindAuto, kindAuto: !t.k, date, dateAuto: !t.d,
       runs, n: mine.length, last, on, offDay, offWk: !on && last && !offDay ? last.to : null, adLy: { ...adLy, best }, adTy,
       q4: [qAt(no, cur - 4) + qAt(no, cur - 3) + qAt(no, cur - 2) + qAt(no, cur - 1), qAt(no, cur - 56) + qAt(no, cur - 55) + qAt(no, cur - 54) + qAt(no, cur - 53)], qLy, qTy, ly, ty,
       hasLy, allYear, inNow: inAt(cur), next, rec, again };
@@ -134,13 +138,13 @@ function seasonTagApply(saved, pend) {
   return { items, links };
 }
 
-const season = { ads: null, sales: null, products: null, saved: null, ver: null, pend: new Map(), loading: false, note: '', err: '', saving: false, saveErr: '',
-  f: { s: '', k: '', ad: '', q: '' }, sort: 'q4', open: null, limit: 100, wait: false, calc: null, tried: false, at: 0 };
+const season = { ads: null, sales: null, products: null, cats: null, saved: null, ver: null, pend: new Map(), loading: false, note: '', err: '', saving: false, saveErr: '',
+  f: { c: '', c2: '', s: '', k: '', ad: '', q: '' }, sort: 'q4', open: null, limit: 100, wait: false, calc: null, tried: false, at: 0 };
 const SEASON_SORTS = { q4: '최근 4주 판매순', qLy: '작년 판매순', roasLy: '작년 ROAS순', date: '업데이트 날짜순', rec: '업데이트 추천 임박순' };
 const SEASON_AGAIN = { now: ['badge-orange', '지금 한 번 더'], wait: ['badge-blue', '시즌 되면 한 번 더'], used: ['badge-gray', '2번 켜 봄'], weakin: ['badge-gray', '시즌 중에 약했음'] };
 const seasonTags = () => season.saved ? seasonTagApply(season.saved, season.pend) : { items: {}, links: {} };
 function seasonData() {
-  if (!season.calc) season.calc = seasonCalc({ products: season.products, sales: season.sales, ads: season.ads, tags: seasonTags(), aliases: (typeof admgr === 'object' && admgr.aliases) || lsGet('adc_admgr_aliases', []) });
+  if (!season.calc) season.calc = seasonCalc({ products: season.products, sales: season.sales, ads: season.ads, cats: season.cats, tags: seasonTags(), aliases: (typeof admgr === 'object' && admgr.aliases) || lsGet('adc_admgr_aliases', []) });
   return season.calc;
 }
 
@@ -153,6 +157,7 @@ async function seasonFetch(force) {
     part('ads', () => until(() => sbCall('meta-ads', { action: 'seasonhist' }), '광고')),
     part('sales', () => until(() => perfApi({ action: 'weeksales', ...(force ? { nocache: 1 } : {}) }), '판매')),
     part('products', async () => (await perfApi({ action: 'products' })).rows),
+    perfApi({ action: 'prodcats' }).then(r => { season.cats = r; }).catch(() => {}),   // 분류는 못 받아도 나머지는 그대로 (분류 줄만 안 보임)
     season.saved ? null : part('tagRow', () => sbCall('client-log', { action: 'state_get', key: 'season_tags' })),
   ]);
   if (season.tagRow) { season.saved = season.tagRow.data || {}; season.ver = season.tagRow.ver || null; season.tagRow = null; }
@@ -183,7 +188,7 @@ function seasonLink(no, name) {   // 연결 안 된 작년 광고를 이 상품�
   const u = seasonData().unmatched.find(x => x.name === name); if (!u) { if (name) toast('목록에 있는 이름을 골라 주세요'); return; }
   season.pend.set('l:' + u.key, no); season.calc = null; renderSeason(); seasonSave();
 }
-function seasonF(k, v) { season.f[k] = v; season.limit = 100; renderSeason(); }
+function seasonF(k, v) { season.f[k] = v; if (k === 'c') season.f.c2 = ''; season.limit = 100; renderSeason(); }
 function seasonOpen(no) { season.open = season.open === no ? null : no; renderSeason(); }
 
 /* 주별 판매 — 올해(진한 선) vs 작년(회색 선), 같은 주끼리. 아래 띠 = 올해 광고를 켠 주. 칸에 마우스를 올리면 그 주 숫자 */
@@ -219,12 +224,16 @@ function renderSeason() {
   if (!season.ads || !season.sales || !season.products) { box.innerHTML = err + `<div class="empty-state"><p>${season.loading ? esc(season.note || '상품·판매·광고 기록을 불러오는 중… (10초쯤 걸려요)') : `불러오지 못했어요 ${refresh}`}</p></div>`; return; }
   const D = seasonData(), q = admgrNorm(F.q);
   const adSt = r => r.on ? 'on' : r.n ? 'off' : 'none';
-  const base = D.rows.filter(r => (!F.s || r.seasons.includes(F.s)) && (!F.k || (F.k === 'none' ? !r.kind : r.kind === F.k)) && (!F.ad || adSt(r) === F.ad) && (!q || admgrNorm(r.name).includes(q)));
+  const inC = r => !F.c || r.cat.some(m => String(m.no) === F.c && (!F.c2 || (F.c2 === 'none' ? !m.subs.length : m.subs.some(x => String(x.no) === F.c2))));
+  const base = D.rows.filter(r => inC(r) && (!F.s || r.seasons.includes(F.s)) && (!F.k || (F.k === 'none' ? !r.kind : r.kind === F.k)) && (!F.ad || adSt(r) === F.ad) && (!q || admgrNorm(r.name).includes(q)));
   const val = { q4: r => r.q4[0], qLy: r => r.qLy, roasLy: r => r.adLy.sp >= 100000 ? r.adLy.roas : -1, date: r => r.date ? Date.parse(r.date) : 0, rec: r => r.rec && r.rec.weeks >= -2 ? -r.rec.weeks : -999 }[season.sort];
   const rows = base.sort((a, b) => val(b) - val(a) || b.qTy - a.qTy), shown = rows.slice(0, season.limit);
-  const seg = (k, opts) => `<span class="ag-seg">${opts.map(([v, l]) => `<button class="${F[k] === v ? 'on' : ''}" onclick="seasonF('${k}','${v}')">${l}</button>`).join('')}</span>`;
   const cnt = fn => D.rows.filter(fn).length;
-  const head = `<div class="my-period"><b class="bd-lbl">계절</b>${seg('s', [['', '전체'], ...SEASONS.map(s => [s, `${s} ${cnt(r => r.seasons.includes(s))}`])])}${refresh}</div>
+  const seg = (k, opts) => `<span class="ag-seg">${opts.map(([v, l]) => `<button class="${F[k] === v ? 'on' : ''}" onclick="seasonF('${k}','${v}')">${l}</button>`).join('')}</span>`;
+  const CL = (season.cats && season.cats.cats) || [], majors = CL.filter(c => !c.parent), subs = CL.filter(c => String(c.parent) === F.c), inM = D.rows.filter(r => r.cat.some(m => String(m.no) === F.c));
+  const catBar = majors.length ? `<div class="my-period"><b class="bd-lbl">분류</b>${seg('c', [['', '전체'], ...majors.map(m => [String(m.no), `${esc(m.name)} ${cnt(r => r.cat.some(x => x.no === m.no))}`])])}</div>`
+    + (F.c && subs.length ? `<div class="my-period"><b class="bd-lbl"></b>${seg('c2', [['', '전체'], ...subs.map(c => [String(c.no), `${esc(c.name)} ${inM.filter(r => r.cat.some(m => m.subs.some(x => x.no === c.no))).length}`]), ['none', `중분류 없음 ${inM.filter(r => r.cat.some(m => String(m.no) === F.c && !m.subs.length)).length}`]])}</div>` : '') : '';
+  const head = catBar + `<div class="my-period"><b class="bd-lbl">계절</b>${seg('s', [['', '전체'], ...SEASONS.map(s => [s, `${s} ${cnt(r => r.seasons.includes(s))}`])])}${refresh}</div>
     <div class="my-period"><b class="bd-lbl">구분</b>${seg('k', [['', '전체'], ['re', `재진행 ${cnt(r => r.kind === 're')}`], ['new', `신규 업데이트 ${cnt(r => r.kind === 'new')}`], ['none', '미지정']])}
       <b class="bd-lbl" style="margin-left:10px;">광고</b>${seg('ad', [['', '전체'], ['on', `켜짐 ${cnt(r => r.on)}`], ['off', '꺼짐'], ['none', '안 켬']])}</div>
     <div class="my-period"><b class="bd-lbl">찾기</b><input class="inp" id="sn-q" style="width:220px;" placeholder="상품명 검색" value="${esc(F.q)}" oninput="seasonQ(this.value)" />
@@ -242,7 +251,7 @@ function renderSeason() {
   const tr = r => { const ag = SEASON_AGAIN[r.again], rc = r.rec;
     return `<tr id="sn-r-${r.no}" class="${season.open === r.no ? 'sn-open' : ''}">
       <td style="text-align:left;"><div class="sn-prod" onclick="seasonOpen(${r.no})" title="눌러서 주별 판매·광고 기록 보기">${r.image ? `<img src="${esc(r.image)}" loading="lazy" alt="">` : '<span class="sn-noimg"></span>'}
-        <div><b>${esc(coreName(r.name))}</b><div class="sn-sub">${[r.created ? fmtYMD(r.created) + ' 등록' : '', r.selling ? '' : '지금은 판매 안 함'].filter(Boolean).join(' · ')}</div></div></div></td>
+        <div><b>${esc(coreName(r.name))}</b>${r.cat.length ? `<div class="sn-cat">${r.cat.map(m => esc(m.name) + (m.subs.length ? ' › ' + m.subs.map(x => esc(x.name)).join(', ') : '')).join(' · ')}</div>` : ''}<div class="sn-sub">${[r.created ? fmtYMD(r.created) + ' 등록' : '', r.selling ? '' : '지금은 판매 안 함'].filter(Boolean).join(' · ')}</div></div></div></td>
       <td><span class="sn-ss ${r.seasonsAuto ? 'auto' : ''}" title="${r.seasonsAuto ? '자동 추정 — 눌러서 고치면 팀 전체에 저장돼요' : '팀이 고른 계절'}">${SEASONS.map(s => `<button class="${r.seasons.includes(s) ? 'on' : ''}" onclick="seasonTog(${r.no},'${s}')">${s}</button>`).join('')}</span></td>
       <td><select class="inp sn-kind ${r.kindAuto ? 'auto' : ''}" onchange="seasonEdit(${r.no},{k:this.value})"><option value="">${r.kindAuto && r.kind ? `추정: ${r.kind === 're' ? '재진행' : '신규'}` : '—'}</option><option value="re" ${!r.kindAuto && r.kind === 're' ? 'selected' : ''}>재진행</option><option value="new" ${!r.kindAuto && r.kind === 'new' ? 'selected' : ''}>신규 업데이트</option></select>
         <input type="date" class="inp sn-date ${r.dateAuto ? 'auto' : ''}" value="${esc(r.date)}" max="${todayStr(0)}" title="${r.dateAuto ? (r.date ? '카페24 등록일 (자동) — 재진행한 날로 고칠 수 있어요' : '재진행·업데이트한 날을 적어 주세요') : '팀이 적은 날짜'}" onchange="seasonEdit(${r.no},{d:this.value})" /></td>
@@ -259,12 +268,12 @@ function renderSeason() {
     <div class="table-wrap"><table class="my-table sn-table">${thead}<tbody>${shown.map(tr).join('') || '<tr><td colspan="8" style="color:#9ca3af;">조건에 맞는 상품이 없어요</td></tr>'}</tbody></table></div>
     ${rows.length > shown.length ? `<div style="text-align:center;margin-top:10px;"><button class="btn-ghost" onclick="season.limit+=100;renderSeason()">더 보기 (${comma(rows.length - shown.length)}개 남음)</button></div>` : ''}
     <datalist id="sn-unm">${D.unmatched.map(u => `<option value="${esc(u.name)}">${won(u.sp)} · ROAS ${seasonPct(u.roas)}</option>`).join('')}</datalist>
-    <div class="info-bar" style="margin-top:14px;"><i class="fa-regular fa-clock"></i> <span>${at ? admgrAgo(at) + ' 기준 · ' : ''}<b>보기 전용</b> — 여기서 광고가 켜지거나 꺼지지 않아요 · 계절·구분·날짜는 누가 고치든 팀 전체에 저장 (흐린 값 = 자동 추정) · 광고 켠 횟수 = 업데이트 날짜 뒤로 켠 횟수, 한 주를 통째로 쉬었다 다시 켜면 한 번 더 · 구매·ROAS = 클릭 후 7일 · 작년 = 52~103주 전, 같은 주끼리 비교 · 시즌 중 = 작년 그 주 판매가 최고 주의 30% 이상(작년 기록이 없으면 고른 계절의 달) · 업데이트 추천 = 작년에 판매가 붙기 시작한 주의 한 주 전</span></div>`;
+    <div class="info-bar" style="margin-top:14px;"><i class="fa-regular fa-clock"></i> <span>${at ? admgrAgo(at) + ' 기준 · ' : ''}<b>보기 전용</b> — 여기서 광고가 켜지거나 꺼지지 않아요 · 분류 = 쇼핑몰 메뉴의 대분류 › 중분류(카페24에서 읽어 옴, 여기서 못 고침) · 계절·구분·날짜는 누가 고치든 팀 전체에 저장 (흐린 값 = 자동 추정) · 광고 켠 횟수 = 업데이트 날짜 뒤로 켠 횟수, 한 주를 통째로 쉬었다 다시 켜면 한 번 더 · 구매·ROAS = 클릭 후 7일 · 작년 = 52~103주 전, 같은 주끼리 비교 · 시즌 중 = 작년 그 주 판매가 최고 주의 30% 이상(작년 기록이 없으면 고른 계절의 달) · 업데이트 추천 = 작년에 판매가 붙기 시작한 주의 한 주 전</span></div>`;
 }
 let seasonQT = 0;
 function seasonQ(v) { season.f.q = v; clearTimeout(seasonQT); seasonQT = setTimeout(() => { season.limit = 100; renderSeason(); const el = $('sn-q'); if (el) { el.focus(); el.setSelectionRange(v.length, v.length); } }, 250); }
 function seasonJump(no) {   // 위 카드 → 표에 그 상품만 남기고 펼친다
   const r = seasonData().rows.find(x => x.no === no); if (!r) return;
-  season.f = { s: '', k: '', ad: '', q: coreName(r.name) }; season.open = no; renderSeason();
+  season.f = { c: '', c2: '', s: '', k: '', ad: '', q: coreName(r.name) }; season.open = no; renderSeason();
   const el = $('sn-r-' + no); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }

@@ -281,7 +281,7 @@ Deno.serve(async (req) => {
     // ── 인증: meta-ads와 동일한 DASH_KEY(x-dash-key) — 이식 패키지의 x-api-key 어댑터를 이걸로 교체 ──
     // 상품 목록은 마케터도(소재 등록 매칭용), 매출 데이터는 관리자만
     const me = await getAuth(req); if (!me) return json({ error: "로그인이 필요합니다" }, 401);
-    if (!["products", "stock", "copy_get", "copy_generate", "copy_save", "copy_facts", "weeksales"].includes(action) && me.role !== "admin" && !canMenu(me, "perf")) return json({ error: "권한이 없습니다 (판매 성과 메뉴 허용 필요)" }, 403);
+    if (!["products", "stock", "copy_get", "copy_generate", "copy_save", "copy_facts", "weeksales", "prodcats"].includes(action) && me.role !== "admin" && !canMenu(me, "perf")) return json({ error: "권한이 없습니다 (판매 성과 메뉴 허용 필요)" }, 403);
 
     // ── 저장 기록(perf_archive) CRUD — 카페24 토큰이 없어도 되므로 토큰 확보보다 먼저 처리 ──
     if (action === "archive_list") {
@@ -475,6 +475,25 @@ Deno.serve(async (req) => {
         catch (e) { partial = String((e as Error)?.message ?? e).slice(0, 160); }   // 최근 주를 못 받아도 쌓아 둔 기록은 준다
       const body = { base: "2024-12-30", upto, caught, names, rows: all, ...(partial ? { partial } : {}), fetched_at: new Date().toISOString() };
       return caught && !partial ? respond(body) : json(body);   // 따라잡는 중·일부만 받은 때는 캐시하지 않는다 (다음 호출이 이어서 받게)
+    }
+
+    /* ── 상품의 옷 분류 (2026-12-18, 시즌 상품 관리): 쇼핑몰 메뉴의 대분류 5개(OUTER·ONE-PIECE·TOP·BOTTOM·ACC)와 그 중분류, 분류별 상품번호 ──
+       → { cats: [{ no, name, parent }](대분류는 parent 0, 메뉴 순서), map: { 상품번호: [분류번호…] } }. 판매 안 하는 상품도 포함. 6시간 캐시 */
+    if (action === "prodcats") {
+      const hit = noCache ? null : await cacheGet(cacheKey, 6 * 3600 * 1000); if (hit) return json(hit);
+      const MAJOR = ["OUTER", "ONE-PIECE", "TOP", "BOTTOM", "ACC"], nm = (c: Record<string, unknown>) => String(c.category_name ?? "").trim();
+      const all: Record<string, unknown>[] = [];
+      for (let off = 0; off < 1000; off += 100) { const page = ((await apiGet(`${API_BASE}/admin/categories?limit=100&offset=${off}`, token)).categories ?? []) as Record<string, unknown>[]; all.push(...page); if (page.length < 100) break; }
+      const cats: { no: number; name: string; parent: number }[] = [];
+      for (const m of MAJOR) { const c = all.find((x) => Number(x.category_depth) === 1 && nm(x).toUpperCase() === m); if (!c) continue;
+        cats.push({ no: Number(c.category_no), name: nm(c), parent: 0 });
+        for (const k of all.filter((x) => Number(x.parent_category_no) === Number(c.category_no)).sort((x, y) => num(x.display_order) - num(y.display_order))) cats.push({ no: Number(k.category_no), name: nm(k), parent: Number(c.category_no) }); }
+      const map: Record<string, number[]> = {};
+      for (const c of cats) for (let off = 0; off < 5000; off += 100) {
+        const page = ((await apiGet(`${API_BASE}/admin/products?category=${c.no}&fields=product_no&limit=100&offset=${off}`, token)).products ?? []) as Record<string, unknown>[];
+        for (const p of page) (map[String(p.product_no)] ??= []).push(c.no);
+        if (page.length < 100) break; }
+      return respond({ cats, map, fetched_at: new Date().toISOString() });
     }
 
     if (action === "performance") {
