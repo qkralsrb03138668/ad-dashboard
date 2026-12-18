@@ -1336,6 +1336,13 @@ test('seasonCalc: 켠 횟수·한 번 더·작년 광고·추천 시점·같은 
   assert.equal(by(5).adTy.sp, 1e4, '같은 핵심명 — 그 주에 팔린 쪽(기모)'); assert.equal(by(6).adTy.sp, 1e4, '여름엔 일반 쪽');
   assert.equal(by(7).selling, false, '지금 안 팔아도 작년에 광고한 상품은 줄로'); assert.equal(by(7).adLy.sp, 5e4);
   assert.equal(R.unmatched.map(u => u.name + ':' + u.sp).join(), '제타 팬츠:40000');
+  // 세트 단위(12/18): 켜짐 n/m · 처음 켠 날 = 만든 날(처음 지출 주와 같은 주일 때만, 아니면 그 주 월요일 '쯤') · 세트별 꺼진 날
+  const ads2 = { ...ads, sets: [...sets, ['s8', '오메가 자켓_R2_인스타_30_261124_test'], ['s9', '오메가 자켓_R3_착용컷_30_261216_test']], rows: [...rows, [99, 8, 3e4, 0, 0], [100, 8, 2e4, 1, 4e4]],
+    live: [...ads.live, ['s9', '오메가 자켓_R3_착용컷_30_261216_test']], off: { ...ads.off, s8: '2026-12-10T05:00:00Z' }, born: { s4: '2026-12-08', s8: '2026-11-20', s9: '2026-12-16' } };
+  const o = f({ products, sales, ads: ads2, tags: {} }, today).rows.find(r => r.no === 4);
+  assert.equal(o.nOn + '/' + o.sets.length, '2/3'); assert.equal(o.on, true); assert.equal(o.firstDay, '2026-11-23', 's8: 만든 주(98)와 처음 지출 주(99)가 달라 그 주 월요일'); assert.equal(o.firstX, false);
+  assert.equal(o.sets.map(u => [u.id, u.from, u.fromX ? 'x' : '~', u.live ? 'on' : u.off || 'w' + u.offWk].join(' ')).join(' | '), 's8 2026-11-23 ~ 2026-12-10 | s4 2026-12-08 x on | s9 2026-12-16 x on');
+  assert.equal(a.sets.length, 1, '작년 세트(s1)는 빼고 최근 26주 세트만'); assert.equal(a.sets[0].off, '2026-11-02'); assert.equal(a.firstDay, '2026-10-05'); assert.equal(a.nOn, 0);
   // 옷 분류(12/18): 대분류 › 중분류 — 중분류에만 있어도 그 대분류, 세트는 대분류 둘, 분류에 없으면 빈 목록
   const cats = { cats: [{ no: 24, name: 'OUTER', parent: 0 }, { no: 30, name: 'Jacket/Coat', parent: 24 }, { no: 31, name: 'Cardigan/Zip-up', parent: 24 }, { no: 25, name: 'TOP', parent: 0 }, { no: 55, name: 'knit', parent: 25 }, { no: 27, name: 'ACC', parent: 0 }],
     map: { 1: [24, 30], 2: [55], 3: [24, 31, 25], 4: [27] } };

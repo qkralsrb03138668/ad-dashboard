@@ -768,17 +768,21 @@ async function seasonHist(c: Creds, today: string, steps: number) {
     if (!r.ok) throw new Error(`시즌 기록 저장 실패 ${r.status}`); }
   const caught = upto > last, all = [...rows];
   let live: [string, string][] = [], off: Record<string, string> = {};
+  const born: Record<string, string> = {};   // 세트 id → 만든 날(한국 날짜). 최근 200일 안에 만든, 지우지 않은 세트만
   let partial = "";
   if (caught) try {   // 다 따라잡은 뒤에만: 아직 안 굳힌 최근 주 + 지금 켜진 세트 + 꺼진 날짜. Meta가 못 주면 쌓아 둔 기록만이라도 (partial)
-    const [tail, on, od] = await Promise.all([seasonFetch(c, upto, seasonWeekOf(today), today),
+    const since = addDays(today, -200);
+    const [tail, on, made, od] = await Promise.all([seasonFetch(c, upto, seasonWeekOf(today), today),
       graphGetAll(`${c.account}/adsets`, { fields: "id,name", limit: "500", filtering: JSON.stringify([{ field: "effective_status", operator: "IN", value: ["ACTIVE"] }]) }, c.token, 6),
+      graphGetAll(`${c.account}/adsets`, { fields: "id,created_time", limit: "500", filtering: JSON.stringify([{ field: "created_time", operator: "GREATER_THAN", value: Math.floor(Date.parse(`${since}T00:00:00+09:00`) / 1000) }]) }, c.token, 14),   // 만든 날(born, 2026-12-18 '처음 켠 날짜') — 지우지 않은 세트만 온다
       dbRest("shared_state?key=eq.set_off_dates&select=data")]);
     put(all, tail);
     live = on.map((x) => [String(x.id), String(x.name ?? "")] as [string, string]);
+    for (const x of made) { const t = Date.parse(String(x.created_time ?? "")), d = isNaN(t) ? "" : new Date(t + 9 * 3600_000).toISOString().slice(0, 10); if (d >= since) born[String(x.id)] = d; }
     const o = ((od.ok ? (await od.json())[0]?.data?.off : null) ?? {}) as Record<string, string>;
     for (const [id] of sets) if (o[id]) off[id] = o[id];
   } catch (e) { if (isRateLimit(e)) throw e; partial = String((e as Error)?.message ?? e).slice(0, 160); }
-  return { base: SEASON_BASE, upto, caught, sets, rows: all, live, off, ...(partial ? { partial } : {}), fetched_at: new Date().toISOString() };
+  return { base: SEASON_BASE, upto, caught, sets, rows: all, live, off, born, ...(partial ? { partial } : {}), fetched_at: new Date().toISOString() };
 }
 async function buildMycre(c: Creds, today: string, camps: { id: string; name: string }[] = [], ace: AceRule = ACE_DEFAULT, range: MyRange | null = null, all = false) {
   type R = Record<string, unknown>;
@@ -1480,13 +1484,13 @@ async function handle(req: Request): Promise<Response> {
     // ── 상품 일별 이력 (2026-10-26, 읽기 전용): 광고 이름에 q가 들어간 광고의 일별 지출·구매 + 캠페인 예산 방식(CBO/ABO) — CBO vs ABO 이력 분석용. 지난 기간은 24시간 캐시
     /* 시즌 상품 관리 — 세트 × 주 광고 기록 (seasonHist 주석 참고). 로그인한 누구나(상품팀·컨텐츠마케터가 같이 본다 — 지출·ROAS는 내 소재 성과에서 이미 보임). 3시간 캐시, 따라잡는 중엔 캐시 안 함 */
     if (action === "seasonhist") {
-      const today = seoulToday(), cacheKey = `meta:seasonhist:v1:${today}`;
+      const today = seoulToday(), cacheKey = `meta:seasonhist:v3:${today}`;
       const steps = Math.min(4, Math.max(1, Number(url.searchParams.get("steps")) || 2));
       const pre = await metaPre(cacheKey, 3 * 3600_000);
       if (pre) return pre;
       let body;
       try { body = await seasonHist(c, today, steps); }
-      catch (e) { return await staleOr(e, [cacheKey, `meta:seasonhist:v1:${addDays(today, -1)}`]); }
+      catch (e) { return await staleOr(e, [cacheKey, `meta:seasonhist:v3:${addDays(today, -1)}`]); }
       if (body.caught && !body.partial) await cacheSet(cacheKey, body);
       return json(body);
     }
