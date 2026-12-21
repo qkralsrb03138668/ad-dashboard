@@ -174,7 +174,7 @@ function seasonTagApply(saved, pend) {
 }
 
 const season = { ads: null, sales: null, products: null, cats: null, saved: null, ver: null, pend: new Map(), loading: false, note: '', err: '', saving: false, saveErr: '',
-  f: { c: '', c2: '', s: '', k: '', ad: '', q: '' }, sort: 'q4', open: null, limit: 100, todo: 'w0', up: 'w0', panel: '', stock: new Map(), stockBusy: false, linkLimit: 30, calc: null, tried: false, at: 0 };
+  f: { c: '', c2: '', s: '', k: '', ad: '', q: '' }, sort: 'q4', open: null, limit: 100, todo: 'w0', up: 'w0', panel: '', stock: new Map(), stockBusy: false, linkLimit: 30, calc: null, tried: false, at: 0, tryAt: 0 };
 const SEASON_SORTS = { q4: '최근 4주 판매순', qLy: '작년 판매순', roasLy: '작년 ROAS순', date: '업데이트 날짜순', rec: '업데이트 추천 임박순', re: '다시 켤 날짜순' };
 const SEASON_ST = { go: ['badge-green', '켜기로 함'], no: ['badge-gray', '안 켜기로 함'], prep: ['badge-blue', '소재 준비 중'] };
 const SEASON_STOCK = { all: ['badge-red', '품절'], part: ['badge-orange', '일부 옵션 품절'], off: ['badge-gray', '진열 안 함'], gone: ['badge-gray', '카페24에 없음'] };
@@ -187,19 +187,44 @@ function seasonData() {
 }
 
 /* 받아오기 — 서버가 주별 기록을 다 따라잡을 때까지(caught) 이어서 부른다. 평소엔 한 번에 끝난다 */
+/* 마지막으로 받은 화면을 브라우저에 저장 (2026-12-21 사용자: "누를 때마다 가져와서 오래 걸린다") — 다음에 열면 저장본을 바로 보여주고 뒤에서 새로 받는다.
+   광고·판매·상품·분류·품절만 저장한다. 팀이 고치는 값(season_tags)은 늘 서버에서 새로 읽는다. 1.5MB쯤이라 localStorage(5MB 한도) 대신 IndexedDB */
+const seasonAgo = ms => { const m = Math.max(0, Math.round((Date.now() - ms) / 60e3)); return m < 1 ? '방금' : m < 60 ? m + '분 전' : m < 1440 ? Math.round(m / 60) + '시간 전' : Math.round(m / 1440) + '일 전'; };
+const SEASON_KEEP = { fresh: 10 * 60e3, max: 7 * 864e5 };   // 10분 안에 받은 저장본이면 다시 안 받는다 · 7일 넘은 저장본은 안 쓴다
+const seasonIdb = () => new Promise((ok, no) => { if (typeof indexedDB === 'undefined') return no(new Error('없음')); const q = indexedDB.open('adc-cache', 1); q.onupgradeneeded = () => q.result.createObjectStore('kv'); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
+const seasonKeepKey = () => (typeof acctKey === 'function' ? acctKey('season') : 'season');
+async function seasonKeepGet() { try { const db = await seasonIdb(); return await new Promise(ok => { const r = db.transaction('kv').objectStore('kv').get(seasonKeepKey()); r.onsuccess = () => ok(r.result || null); r.onerror = () => ok(null); }); } catch (e) { return null; } }
+async function seasonKeepPut() {   // 덜 받은 것(partial)·못 받은 것은 저장하지 않는다 — 좋은 저장본을 덮어쓰지 않게
+  if (!season.ads || !season.sales || !season.products || season.ads.partial || season.sales.partial || season.ads.caught === false || season.sales.caught === false) return;
+  try { const db = await seasonIdb(); db.transaction('kv', 'readwrite').objectStore('kv').put({ at: season.at, ads: season.ads, sales: season.sales, products: season.products, cats: season.cats, stock: [...season.stock] }, seasonKeepKey()); } catch (e) { /* 저장 못 해도 화면은 그대로 */ }
+}
+/* 뒤에서 받은 것을 화면에 넣을 때 — 메모·날짜를 적는 중이면 그 칸에서 나올 때까지 기다린다 (다시 그리면 적던 글이 날아간다) */
+function seasonRenderSoon() {
+  const el = typeof document !== 'undefined' && document.activeElement, box = $('season-body');
+  if (el && box && box.contains(el) && el.tagName === 'INPUT' && el.id !== 'sn-q' && document.hasFocus())   // 다른 창을 보고 있으면(hasFocus false) 적는 중이 아니다 — 바로 그린다
+    el.addEventListener('blur', () => setTimeout(renderSeason, 0), { once: true }); else renderSeason();
+}
+/* 받아오기 — 저장본이 있으면 먼저 보여주고 뒤에서 새로 받는다. 서버가 주별 기록을 다 따라잡을 때까지(caught) 이어서 부른다. 평소엔 한 번에 끝난다 */
 async function seasonFetch(force) {
-  if (season.loading) return; season.loading = true; season.err = ''; renderSeason();
-  const until = async (fn, label) => { let r; for (let i = 0; i < 20; i++) { r = await fn(); if (!r || r.caught !== false) break; season.note = `${label} 기록을 쌓는 중… (${seasonWkLabel(r.upto)}까지)`; renderSeason(); } return r; };
+  if (season.loading) return; season.loading = true; season.err = '';
+  let skip = false;
+  if (!season.ads) { const c = await seasonKeepGet();
+    if (c && c.ads && c.sales && c.products && Date.now() - c.at < SEASON_KEEP.max) { season.ads = c.ads; season.sales = c.sales; season.products = c.products; season.cats = c.cats || null; season.stock = new Map(c.stock || []); season.at = c.at; season.calc = null;
+      skip = !force && Date.now() - c.at < SEASON_KEEP.fresh; } }
+  renderSeason();
+  const until = async (fn, label) => { let r; for (let i = 0; i < 20; i++) { r = await fn(); if (!r || r.caught !== false) break; season.note = `${label} 기록을 쌓는 중… (${seasonWkLabel(r.upto)}까지)`; seasonRenderSoon(); } return r; };
   const part = async (key, fn) => { try { const r = await fn(); if (r) season[key] = r; } catch (e) { season.err += (season.err ? ' · ' : '') + e.message; } };
-  await Promise.all([
+  const tags = part('tagRow', () => sbCall('client-log', { action: 'state_get', key: 'season_tags' })).then(() => {   // 팀이 고친 값은 늘 새로 — 먼저 오면 먼저 반영
+    if (season.tagRow) { season.saved = season.tagRow.data || {}; season.ver = season.tagRow.ver || null; season.tagRow = null; season.calc = null; if (season.ads) seasonRenderSoon(); } });
+  await Promise.all(skip ? [tags] : [tags,
     part('ads', () => until(() => sbCall('meta-ads', { action: 'seasonhist' }), '광고')),
     part('sales', () => until(() => perfApi({ action: 'weeksales', ...(force ? { nocache: 1 } : {}) }), '판매')),
     part('products', async () => (await perfApi({ action: 'products' })).rows),
     perfApi({ action: 'prodcats' }).then(r => { season.cats = r; }).catch(() => {}),   // 분류는 못 받아도 나머지는 그대로 (분류 줄만 안 보임)
-    season.saved ? null : part('tagRow', () => sbCall('client-log', { action: 'state_get', key: 'season_tags' })),
   ]);
-  if (season.tagRow) { season.saved = season.tagRow.data || {}; season.ver = season.tagRow.ver || null; season.tagRow = null; }
-  season.loading = false; season.note = ''; season.calc = null; season.tried = true; season.at = Date.now(); renderSeason();
+  if (!skip && !season.err) season.at = Date.now();   // at = 지금 화면의 자료를 받은 때 · tryAt = 마지막으로 받아 보려 한 때 (실패해도 3시간 안엔 저절로 다시 안 부른다)
+  season.tryAt = Date.now(); season.loading = false; season.note = ''; season.calc = null; season.tried = true; seasonRenderSoon();
+  if (!skip && !season.err) seasonKeepPut();
   if (season.ads && season.sales && season.products) seasonStockLoad(seasonTodoNos());
 }
 async function seasonSave() {   // 재테스트 후보(bydateRtSave)와 같은 방식 — 남이 먼저 저장했으면 최신본에 내 변경을 얹어 한 번 더
@@ -241,8 +266,8 @@ async function seasonStockLoad(nos) {
   try { for (let i = 0; i < need.length; i += 40) { const part = need.slice(i, i + 40), at = Date.now();
     try { const { rows } = await perfApi({ action: 'stock', product_nos: part.join(',') }); for (const x of rows || []) season.stock.set(x.product_no, { at, state: x.state, sold: x.sold || [] }); }
     catch (e) { for (const no of part) season.stock.set(no, { at, state: 'err', sold: [] }); }   // 못 받은 것도 10분은 다시 안 묻는다
-    renderSeason(); } }
-  finally { season.stockBusy = false; renderSeason(); }
+    seasonRenderSoon(); } }
+  finally { season.stockBusy = false; seasonRenderSoon(); seasonKeepPut(); }
 }
 const seasonTodoNos = () => seasonData().rows.filter(r => r.re || r.st).map(r => r.no);
 const seasonStockTag = no => { const x = season.stock.get(no), b = x && SEASON_STOCK[x.state]; return b ? `<span class="status-badge ${b[0]} sn-stock" title="${x.state === 'part' ? esc('품절 옵션: ' + x.sold.join(', ')) : ''}">${b[1]}</span>` : ''; };
@@ -314,8 +339,9 @@ function seasonDetail(r, D) {
 
 function renderSeason() {
   const box = $('season-body'); if (!box) return;
-  if (!season.loading && (!season.tried || Date.now() - season.at > 3 * 3600e3)) { seasonFetch(); return; }   // 처음, 그리고 3시간 지나면 다시
+  if (!season.loading && (!season.tried || Date.now() - season.tryAt > 3 * 3600e3)) { seasonFetch(); return; }   // 처음, 그리고 3시간 지나면 다시
   const F = season.f, refresh = `<button class="filter-tab" onclick="seasonFetch(true)" ${season.loading ? 'disabled' : ''}><i class="fa-solid ${season.loading ? 'fa-spinner fa-spin' : 'fa-rotate'}"></i> 새로고침</button>`;
+  const keep = season.loading && season.ads && season.at ? `<div class="info-bar sn-keep"><i class="fa-solid fa-spinner fa-spin"></i> ${seasonAgo(season.at)}에 받아 둔 화면을 먼저 보여드려요 — 뒤에서 새로 받는 중${season.note ? ` (${esc(season.note)})` : ''}. 다 받으면 저절로 바뀌어요</div>` : '';
   const err = season.err ? `<div class="info-bar" style="color:#b91c1c;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> 일부를 못 불러왔어요: ${esc(season.err)}${season.ads && season.sales ? ' — 받아 둔 것으로 보여줘요' : ''}</div>` : '';
   if (!season.ads || !season.sales || !season.products) { box.innerHTML = err + `<div class="empty-state"><p>${season.loading ? esc(season.note || '상품·판매·광고 기록을 불러오는 중… (10초쯤 걸려요)') : `불러오지 못했어요 ${refresh}`}</p></div>`; return; }
   const D = seasonData();
@@ -388,14 +414,14 @@ function renderSeason() {
       <td class="sn-rec" style="text-align:left;">${r.allYear ? '<span class="sn-sub">연중 판매</span>' : rc ? `<b>${seasonWkLabel(rc.w - 1)}</b> <span class="sn-sub">${rc.weeks - 1 > 0 ? `${rc.weeks - 1}주 뒤` : rc.weeks - 1 === 0 ? '이번 주' : r.inNow ? '지금 시즌 중' : '지남'}</span><div class="sn-sub">${seasonWkDay(rc.lyW).slice(2, 4)}년 ${seasonWkLabel(rc.lyW)}부터 붙음${rc.instant ? ' · 올리자마자 붙음(더 일찍도 가능)' : ''}</div>` : '<span class="sn-sub">작년 기록 없음</span>'}</td></tr>${season.open === r.no ? seasonDetail(r, D) : ''}`; };
   const thead = `<thead><tr><th style="text-align:left;">상품</th><th>계절</th><th>구분 · 업데이트 날짜</th><th title="업데이트 날짜 뒤로 광고를 켠 횟수 (날짜가 없으면 최근 26주). 한 주를 통째로 쉬었다 다시 켜면 한 번 더 셉니다. 본 세트 1/3 = 테스트(이름 끝이 _test)가 아닌 세트 3개 중 1개가 지금 켜짐. 처음 켬 = 그중 가장 먼저 켠 세트의 날짜">광고 켠 횟수</th><th class="num" title="가장 최근에 켰던 기간의 ROAS (클릭 후 7일)">최근 켠 기간</th><th title="다시 켤 날짜(자동, 고칠 수 있음) · 처리 표시 · 메모 — 광고가 꺼져 있는 상품에만 날짜·표시가 나와요">다시 켜기 · 메모</th><th class="num" title="52~103주 전 광고: ROAS · 지출 · 구매 · 구매가 많았던 달">작년 광고</th><th class="num" title="지난 4주 판매 수량 / 작년 같은 4주">최근 4주 판매</th><th style="text-align:left;" title="작년에 판매가 붙기 시작한 주의 한 주 전">올해 업데이트 추천</th></tr></thead>`;
   const at = [season.ads.fetched_at, season.sales.fetched_at].filter(Boolean).sort()[0];
-  box.innerHTML = err + (season.sales.partial ? `<div class="info-bar" style="color:#b45309;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> 카페24가 지금 최근 판매를 못 주고 있어요 — 최근 2~3주 판매는 빠져 있을 수 있어요 (${esc(season.sales.partial)})</div>` : '') + (season.ads.partial ? `<div class="info-bar" style="color:#b45309;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> Meta가 지금 최근 기록을 못 주고 있어요 — 최근 2~3주 광고와 켜짐 표시는 빠져 있을 수 있어요 (${esc(season.ads.partial)})</div>` : '')
+  box.innerHTML = keep + err + (season.sales.partial ? `<div class="info-bar" style="color:#b45309;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> 카페24가 지금 최근 판매를 못 주고 있어요 — 최근 2~3주 판매는 빠져 있을 수 있어요 (${esc(season.sales.partial)})</div>` : '') + (season.ads.partial ? `<div class="info-bar" style="color:#b45309;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> Meta가 지금 최근 기록을 못 주고 있어요 — 최근 2~3주 광고와 켜짐 표시는 빠져 있을 수 있어요 (${esc(season.ads.partial)})</div>` : '')
     + (season.saveErr && season.pend.size ? `<div class="info-bar" style="color:#b45309;margin-bottom:12px;"><i class="fa-solid fa-triangle-exclamation"></i> 방금 바꾼 ${season.pend.size}개가 아직 저장되지 않았어요 (${esc(season.saveErr)}) <button class="btn-ghost" style="padding:1px 9px;font-size:.68rem;" onclick="seasonSave()">다시 저장</button></div>` : '')
     + again + head + panel + `<div class="my-h"><b>상품 ${comma(rows.length)}개</b><span>${season.loading ? '<i class="fa-solid fa-spinner fa-spin"></i> 새로 받는 중… ' : ''}${season.saving ? '저장 중… ' : ''}상품을 누르면 주별 판매·광고 기록이 열려요</span></div>
     <div class="table-wrap"><table class="my-table sn-table">${thead}<tbody>${shown.map(tr).join('') || '<tr><td colspan="9" style="color:#9ca3af;">조건에 맞는 상품이 없어요</td></tr>'}</tbody></table></div>
     ${rows.length > shown.length ? `<div style="text-align:center;margin-top:10px;"><button class="btn-ghost" onclick="season.limit+=100;renderSeason()">더 보기 (${comma(rows.length - shown.length)}개 남음)</button></div>` : ''}
     <datalist id="sn-prods">${season.panel === 'link' ? D.rows.map(r => `<option value="${esc(r.name)}"></option>`).join('') : ''}</datalist>
     <datalist id="sn-unm">${D.unmatched.map(u => `<option value="${esc(u.name)}">${won(u.sp)} · ROAS ${seasonPct(u.roas)}</option>`).join('')}</datalist>
-    <div class="info-bar" style="margin-top:14px;"><i class="fa-regular fa-clock"></i> <span>${at ? admgrAgo(at) + ' 기준 · ' : ''}<b>보기 전용</b> — 여기서 광고가 켜지거나 꺼지지 않아요 · 분류 = 쇼핑몰 메뉴의 대분류 › 중분류(카페24에서 읽어 옴, 여기서 못 고침) · 계절·구분·날짜는 누가 고치든 팀 전체에 저장 (흐린 값 = 자동 추정) · 광고 켠 횟수 = 업데이트 날짜 뒤로 켠 횟수, 한 주를 통째로 쉬었다 다시 켜면 한 번 더 · 본 세트 1/3 = 테스트(이름 끝 _test) 아닌 세트 3개 중 1개 켜짐(상품을 누르면 세트별 켠 날·꺼진 날) · 품절 표시는 할 일에 오른 상품과 펼쳐 본 상품만 확인 · 다시 켤 날짜 = 지금 시즌 중이면 꺼진 날 14일 뒤, 시즌 전이면 시즌 시작 주(고칠 수 있음) · 구매·ROAS = 클릭 후 7일 · 작년 = 52~103주 전, 같은 주끼리 비교 · 시즌 중 = 작년 그 주 판매가 최고 주의 30% 이상(작년 기록이 없으면 고른 계절의 달) · 업데이트 추천 = 작년에 판매가 붙기 시작한 주의 한 주 전</span></div>`;
+    <div class="info-bar" style="margin-top:14px;"><i class="fa-regular fa-clock"></i> <span>${at ? seasonAgo(Date.parse(at)) + ' 기준 · ' : ''}<b>보기 전용</b> — 여기서 광고가 켜지거나 꺼지지 않아요 · 분류 = 쇼핑몰 메뉴의 대분류 › 중분류(카페24에서 읽어 옴, 여기서 못 고침) · 계절·구분·날짜는 누가 고치든 팀 전체에 저장 (흐린 값 = 자동 추정) · 광고 켠 횟수 = 업데이트 날짜 뒤로 켠 횟수, 한 주를 통째로 쉬었다 다시 켜면 한 번 더 · 본 세트 1/3 = 테스트(이름 끝 _test) 아닌 세트 3개 중 1개 켜짐(상품을 누르면 세트별 켠 날·꺼진 날) · 품절 표시는 할 일에 오른 상품과 펼쳐 본 상품만 확인 · 다시 켤 날짜 = 지금 시즌 중이면 꺼진 날 14일 뒤, 시즌 전이면 시즌 시작 주(고칠 수 있음) · 구매·ROAS = 클릭 후 7일 · 작년 = 52~103주 전, 같은 주끼리 비교 · 시즌 중 = 작년 그 주 판매가 최고 주의 30% 이상(작년 기록이 없으면 고른 계절의 달) · 업데이트 추천 = 작년에 판매가 붙기 시작한 주의 한 주 전</span></div>`;
 }
 let seasonQT = 0;
 function seasonQ(v) { season.f.q = v; clearTimeout(seasonQT); seasonQT = setTimeout(() => { season.limit = 100; renderSeason(); const el = $('sn-q'); if (el) { el.focus(); el.setSelectionRange(v.length, v.length); } }, 250); }

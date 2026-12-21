@@ -1076,6 +1076,7 @@ summary::-webkit-details-marker { display: none; }
 #sec-season .my-period .inp { padding: 5px 9px; background: #fff; font-size: .8rem; width: auto; }
 #sec-season .my-h { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 16px 0 10px; } #sec-season .my-h b { font-size: .95rem; color: #1e1b4b; } #sec-season .my-h span { font-size: .74rem; color: #6b7280; }
 #sec-season .sn-sub { font-size: .68rem; color: #6b7280; font-weight: 400; }
+#sec-season .sn-keep { margin-bottom: 12px; color: #4338ca; }   /* 받아 둔 화면 먼저 (2026-12-21) */
 /* 성적표 · 한꺼번에 잇기 · 품절 · 엑셀 (2026-12-18) */
 #sec-season .sn-tools { margin-left: auto; display: inline-flex; gap: 6px; flex-wrap: wrap; } #sec-season .sn-panel { border: 1px solid #e0e7ff; background: #fafbff; border-radius: 12px; padding: 12px 14px; margin: 4px 0 16px; }
 #sec-season .sn-score-sum { font-size: .78rem; color: #374151; margin: 2px 0 10px; } #sec-season .sn-score-sum b { color: #1e1b4b; } #sec-season .sn-score th { white-space: nowrap; } #sec-season .sn-score thead th { position: sticky; top: 0; background: #f8fafc; }
