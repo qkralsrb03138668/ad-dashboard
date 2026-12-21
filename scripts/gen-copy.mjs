@@ -86,19 +86,70 @@ async function detailText(pageUrl) {
   } catch { return ''; }
   finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
-/* 일본어로 옮기기 (2026-12-08 사용자 지정: 국내 방식으로 만든 뒤 일본어로 번역해 넣는다) — 검증: 가나가 있고 한글이 없고 길이가 원문과 비슷할 것 */
+/* 일본어 문구 (2026-12-08 사용자 지정: 국내 방식으로 만든 뒤 일본어로 넣는다).
+   2026-12-21 규칙 v2 — 일본어 검수에서 지적: 한국 사이즈 숫자(55·77·77半)·쉼표로 끝난 문장·:) 표시, 과거형 직역(ベストセラーだった)·패션 용어 대신 풀어 쓴 말.
+   원인은 v1이 "형식 그대로 옮기기"였던 것 → "일본 고객용으로 다시 쓰기"로 바꾸고 사이즈 환산표를 고정, 지적받은 문장을 예시로 넣음. 새 지적이 오면 아래 [고쳐 쓰기 예시]에 한 줄씩 더한다 */
+const JA_VER = 2;   // 이 규칙으로 쓴 문구 표시(text.ja) — 같은 상품에 다시 쓸 때 옛 규칙 문구는 건너뛴다
 const jpUrl = no => `https://jp.danarobe.com/product/detail.html?product_no=${no}`;
-const JA_SYSTEM = `너는 한국 여성 의류 쇼핑몰(다나로브)의 광고 문구를 일본 고객용 일본어로 옮기는 카피라이터다.
-- 직역하지 말고 일본 30~40대 여성이 읽기에 자연스러운 말로 옮긴다. 쇼핑몰 운영자가 직접 입어 보고 권하는 말투(です・ます체, 부드럽고 친근하게)를 유지한다. 느낌표·이모지를 더 넣지 않는다.
-- 줄 나눔·빈 줄·문단 순서는 원문 그대로 둔다 (한 줄에 짧은 한 구절). 원문에 있는 이모지·기호는 그대로 둔다.
-- 사이즈·치수·키·몸무게 숫자는 그대로 둔다. 55·66·77·88은 「77サイズ」처럼 숫자를 유지하고 일본 사이즈로 바꾸지 않는다 (일본몰도 같은 표기를 쓴다).
-- 상품명·컬러명은 일본몰 상품 페이지의 표기를 따른다. 페이지가 열리지 않으면 자연스럽게 옮긴다.
-- 원화 가격, 한국 안에서만 해당하는 배송·당일 출발·무료배송·적립금·쿠폰 이야기는 그 줄만 뺀다 (일본몰 조건과 다를 수 있다).
-- 원문에 없는 효능·수치·후기를 지어내지 않는다.
-- 출력은 일본어 문구 본문만. 설명·머리말·따옴표·한국어·원문은 한 줄도 넣지 않는다.`;
-const badJa = (t, ko) => !/[\u3040-\u30ff]/.test(t) ? '일본어가 아님' : /[\uac00-\ud7a3]/.test(t) ? '한글이 남아 있음' : t.length < ko.length * 0.4 ? '원문보다 너무 짧음' : t.length > ko.length * 3 ? '원문보다 너무 김' : '';
+const JA_SYSTEM = `너는 일본 여성 의류 쇼핑몰의 SNS 광고 문구를 쓰는 일본인 카피라이터다. 한국 쇼핑몰(다나로브)의 한국어 광고 문구를 받아, 같은 내용을 일본 30~40대 여성 고객용 일본어 문구로 "다시 쓴다". 번역문처럼 읽히면 실패다.
+
+[내용]
+- 원문에 있는 사실(소재·핏·기장·컬러 수·판매 수량·사이즈 범위)과 말하는 순서만 가져온다. 원문에 없는 효능·수치·후기를 지어내지 않는다.
+- 원화 가격, 한국 안에서만 해당하는 배송·당일 출발·무료배송·적립금·쿠폰 이야기는 그 줄만 뺀다.
+
+[말투·문장]
+- 쇼핑몰 스태프가 고객에게 권하는 말투(です・ます체, 부드럽고 친근하게). 상품을 가리킬 때는 「こちらは」로 통일한다 (「これは」 금지).
+- 현재형으로 쓴다. 한국어의 경험 과거형(~더라구요, ~였던, 좋았어요, 맘에 들었어요)을 과거형으로 옮기지 않는다 (× 「気に入りました」「楽でした」 → ○ 「心地いいんです」「楽に履けます」). 「ベストセラーだった」는 "지금은 안 팔린다"로 읽힌다 → 「大人気の」. 「うれしいところでした」 → 「うれしいポイント」.
+- 모든 문장은 끝을 맺는다 (서술어 또는 체언 종결 + 「。」「♡」). 문단이나 문구가 「、」로 끝나면 안 된다. 원문이 쉼표로 끝나도 일본어에서는 문장으로 완성한다.
+- 같은 뜻을 두 번 말하지 않는다 (「裏起毛ver.で内側が起毛になっていて」 금지 — 裏起毛가 이미 그 뜻).
+- 줄 나눔은 원문을 따르지 말고 일본어 의미 단위로 다시 나눈다. 줄은 「、」 뒤나 절(節)이 끝나는 곳에서만 바꾸고, 구 중간에서 끊지 않는다 (× 「頑張りすぎに／見えそうで、つい手が／止まって」 → ○ 「可愛くても頑張りすぎに見えそうで、／つい手が止まってしまいますよね。」). 한 줄 12~26자, 한 문단 1~3줄, 문단 사이 빈 줄. 문단 수와 전체 길이는 원문과 비슷하게.
+- 「:)」「^^」 같은 서양식·한국식 웃음 표시는 쓰지 않는다 (빼거나, 꼭 필요하면 ☺ 한 번). ♡는 원문에 있는 자리에만. 느낌표·이모지를 더 넣지 않는다.
+
+[패션 용어] 풀어 쓰지 말고 일본 어패럴 쇼핑몰이 실제로 쓰는 말을 쓴다.
+- 단정하게 → きれいめに / 편하게·꾸안꾸 → カジュアルに・抜け感 / 따로 맞춰 입을 고민 없이 → コーデに迷わない
+- 안에 입어도 두껍지 않게 → もたつきません・すっきり収まります / 너무 꾸민 느낌 → 頑張りすぎに見える
+- 밑단 2단 → 2段ティアード / 착용컷 → 着用写真 / 군살 커버 → 体型カバー / N컬러 → 全N色
+
+[사이즈 — 반드시 환산. 한국 사이즈 숫자(44·55·66·77·88, 77半, 韓国サイズ)는 일본 고객이 모르므로 문구에 절대 쓰지 않는다]
+- 의류: 44 → 7号 / 55 → 9号 / 66 → 11号 / 77 → 13号 / 77반 → 13〜15号 / 88 → 15号. "77반 이상" → 「13号以上」. 이 표에 없는 값은 지어내지 말고 그 줄을 「ゆったりサイズもあります」처럼 숫자 없이 쓴다.
+- 상품의 옵션 이름(S·M·L·FREE)은 그대로 두고 호로 설명한다: 「Sサイズは9〜13号、Mサイズは13号以上の方に」「13号（L）サイズの着用写真もあるので」.
+- 신발: mm를 cm로 (225~255 → 22.5〜25.5cm).
+- 키·몸무게·기장 등 cm·kg 숫자는 그대로 둔다.
+
+[상품명·컬러명] 일본몰 상품 페이지의 표기를 따른다 (페이지 상품명에 한국 사이즈 숫자가 있어도 문구에는 넣지 않는다). 페이지가 열리지 않으면 자연스럽게 쓴다.
+
+[고쳐 쓰기 예시 — 일본어 검수에서 실제로 지적받은 것]
+× ベストセラーだったクレールブラウスの裏起毛ver.で内側が起毛になっていて → ○ 大人気のクレールブラウスに裏起毛ver.が登場！一枚で着てもしっかり暖かい
+× 裾が2段になっているので → ○ 2段ティアードなので
+× ぐっときちんと見えます → ○ ぐっときれいめに
+× すっきり落ちてくれます / すっと入ります → ○ もたつきません / すっきり収まります
+× 着飾りすぎた感じが出ると → ○ 頑張りすぎに見えそうで
+× 合わせを考えなくていいのもうれしいところでした → ○ コーデに迷わなくていいのもうれしいポイント
+× デニムに合わせればラフに、スカートに合わせればきちんと見えに、 → ○ デニムならカジュアルに、スカートならきれいめに着こなせます。
+× Sは55〜77、Mは77半以上 → ○ Sサイズは9〜13号、Mサイズは13号以上の方に
+× 77サイズの着用カットもあるので → ○ 13号（L）サイズの着用写真もあるので
+
+[출력] 일본어 문구 본문만. 설명·머리말·따옴표·한국어·원문은 한 줄도 넣지 않는다.`;
+/* 기계 검사 — '꼭 고칠 것' 세 가지(한국 사이즈 숫자·쉼표로 끝난 문장·:))는 여기서 잡아 한 번 다시 쓰게 한다. 표현의 자연스러움은 못 잡는다(사람 검수 몫) */
+const badJa = (t, ko) => !/[\u3040-\u30ff]/.test(t) ? '일본어가 아님' : /[\uac00-\ud7a3]/.test(t) ? '한글이 남아 있음'
+  : /韓国サイズ|(?<![\d.])(44|55|66|77|88)(?![\d.]|\s*(cm|kg|㎝|％|%|歳|代|枚|色|点|円))/.test(t) ? '한국 사이즈 숫자가 남아 있음(호로 환산)'
+  : /(?<![\d.])2[2-8][05](?![\d.])/.test(t) ? '신발 사이즈가 mm로 남아 있음(cm로)'
+  : /:\)|\^\^/.test(t) ? ':) 표시가 남아 있음'
+  : /[、,]\s*(\n\s*\n|$)/.test(t) ? '문장이 쉼표로 끝남'
+  : t.length < ko.length * 0.4 ? '원문보다 너무 짧음' : t.length > ko.length * 3 ? '원문보다 너무 김' : '';
+if (process.argv.includes('--selftest')) {   // node scripts/gen-copy.mjs --selftest — 검사식이 지적받은 문장을 잡고 고친 문장은 통과시키는지
+  const { default: assert } = await import('node:assert/strict');
+  const ko = '가'.repeat(40), pad = 'こちらは大人気のブラウスです。'.repeat(2);
+  assert.match(badJa(pad + 'Sは55〜77、Mは77半以上のサイズ展開です。', ko), /사이즈 숫자/);
+  assert.match(badJa(pad + '77サイズの着用カットもあります。', ko), /사이즈 숫자/);
+  assert.match(badJa(pad + '225〜255のサイズ展開です。', ko), /mm/);
+  assert.match(badJa(pad + '結べばOKです :)', ko), /:\)/);
+  assert.match(badJa(pad + 'スカートに合わせればきちんと見えに、\n\n13号の着用写真もあります。', ko), /쉼표/);
+  assert.equal(badJa(pad + 'Sサイズは9〜13号、Mサイズは13号以上の方に。\n\n身長155cm・55kgのスタッフも着ています。\n22.5〜25.5cmの展開です♡', ko), '');
+  console.log('✓ 일본어 문구 검사식 6개 통과'); process.exit(0);
+}
 async function translateJa(ko, url, ui) {
-  const ask = async (extra) => (await runCopy(`아래 한국어 광고 문구를 일본어로 옮겨줘. 상품명·컬러명 표기는 일본몰 상품 페이지(${url})를 WebFetch로 열어 확인해. 쓸 수 있는 도구는 WebFetch 하나뿐이고, 열리지 않으면 그냥 옮겨.${extra}\n\n[한국어 문구]\n${ko}`,
+  const ask = async (extra) => (await runCopy(`아래 한국어 광고 문구를 일본 고객용 일본어 문구로 다시 써줘 (직역 금지, 사이즈는 환산표대로). 상품명·컬러명 표기는 일본몰 상품 페이지(${url})를 WebFetch로 열어 확인해. 쓸 수 있는 도구는 WebFetch 하나뿐이고, 열리지 않으면 그냥 써.${extra}\n\n[한국어 문구]\n${ko}`,
     ['--restricted', '--tools', 'WebFetch', '--allowedTools', 'WebFetch', '--strict-mcp-config', '--append-system-prompt', JA_SYSTEM], { onTick: ui && ui.onTick })).replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
   let text = await ask(''), why = badJa(text, ko);
   if (why) {   // 한 번만 다시 — 그래도 안 되면 저장하지 않고 실패로 보고
@@ -147,7 +198,7 @@ else {
   const plain = jp ? [] : [...byNo.values()].filter(t => !t.force);   // 일본은 저장본(한국어)을 그대로 채우지 않는다 — 아래에서 번역
   if (jp && byNo.size) {   // 같은 상품을 이미 옮겨 둔 일본 소재가 있으면 그 문구를 다시 쓴다 (소재끼리 문구가 갈리지 않게)
     const all = (await up({ action: 'creatives_list', status: 'all', limit: 500 })).rows;
-    for (const t of byNo.values()) { const prev = all.find(r => r.product_no === t.product_no && r.text && r.text.message && !t.creatives.some(c => c.id === r.id)); if (prev) t.ja = prev.text.message; }
+    for (const t of byNo.values()) { const prev = all.find(r => r.product_no === t.product_no && r.text && r.text.message && r.text.ja === JA_VER && !t.creatives.some(c => c.id === r.id)); if (prev) t.ja = prev.text.message; }   // ponytail: 화면에서 사람이 고쳐 저장한 문구는 표시(text.ja)가 없어 다시 안 쓰고 새로 쓴다 — 사람이 고친 걸 이어 쓰려면 화면 저장에도 표시를 남길 것
   }
   if (plain.length) {
     const { rows: copies } = await api('cafe24-perf', { action: 'copy_get', product_nos: plain.map(t => t.product_no).join(',') });
@@ -201,8 +252,8 @@ for (const t of targets) {
     if (jp) message = t.ja || await translateJa(ko, jpUrl(t.product_no), ui);
     console.log(` — ${message.length}자${jp && t.ja ? ' (같은 상품 일본 소재의 문구를 다시 씀)' : ''}`);
     if (dry) { console.log((jp && ko ? `\n[국내 문구${made ? ' — 새로 만듦' : ' — 상품 고정본'}]\n${ko}\n\n[일본어]` : '') + '\n' + message + '\n'); ok++; continue; }   // 화면 출력까지가 성공
-    const text = { message, title: '', description: '', cta: 'LEARN_MORE', ...(test ? { style: 'test' } : {}) };
-    if (made && !test) await api('cafe24-perf', { action: 'copy_save' }, { product_no: t.product_no, product_name: t.product_name, text: { ...text, message: ko } });   // 상품에 고정하는 건 국내(한국어) 문구 — 테스트 문구는 고정하지 않음
+    const text = { message, title: '', description: '', cta: 'LEARN_MORE', ...(test ? { style: 'test' } : {}), ...(jp ? { ja: JA_VER } : {}) };
+    if (made && !test) await api('cafe24-perf', { action: 'copy_save' }, { product_no: t.product_no, product_name: t.product_name, text: { ...text, message: ko, ja: undefined } });   // 상품에 고정하는 건 국내(한국어) 문구 — 테스트 문구는 고정하지 않음
     for (const cr of t.creatives) await up({ action: 'creative_save' }, { id: cr.id, text: { ...text, link: cr.url || (jp ? jpUrl(t.product_no) : f.url) }, regen: false });
     if (test) await styleClear(t.creatives.map(c => c.id));
     ok++; console.log(test ? `✓ 테스트 문구 — 요청한 소재 ${t.creatives.length}개에만 채움 (상품 고정 문구는 그대로)` : jp ? `✓ 일본어 문구를 일본 소재 ${t.creatives.length}개에 채움${made ? ' (국내 문구도 새로 만들어 상품에 고정)' : ''}` : `✓ 상품에 고정 + 소재 ${t.creatives.length}개에 채움`);
