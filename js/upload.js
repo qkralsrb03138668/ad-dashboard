@@ -153,7 +153,19 @@ function uplIgAdd() {
   uplIg.sel.clear(); closeModal('admgr-budget-modal'); uplRenderFiles();
   toast(`인스타 게시물 ${n}개를 표에 넣었어요 — 세트명과 랜딩 링크를 확인하세요`);
 }
-function uplDelFile(id) { upl.files = upl.files.filter(f => f.id !== id); uplRenderFiles(); }
+/* 줄의 X — 등록 소재(아직 광고 안 만든 것)는 등록까지 지운다 (2026-12-21 사용자 요청: 빼기만 하면 메뉴를 다시 열 때 돌아와서 삭제가 안 되는 것처럼 보였음).
+   방금 고른 파일·이미 광고가 만들어진 줄·삭제 권한이 없는 사람은 전처럼 이 목록에서만 뺀다 */
+async function uplDelFile(id) {
+  const f = upl.files.find(f => f.id === id); if (!f) return;
+  if (f.creative_id && !f.result && dnrbCan('delete')) {
+    if (!confirm(`'${f.name}' 등록을 삭제할까요? (Meta 보관함의 파일은 남아요)`)) return;
+    try { await uplCall({ action: 'creative_del' }, { id: f.creative_id }); }
+    catch (e) { toast('삭제 실패: ' + e.message, 'err'); return; }
+    if (typeof reg === 'object' && Array.isArray(reg.list)) reg.list = reg.list.filter(x => x.id !== f.creative_id);   // 소재 업로드 목록·메뉴 배지도 같이
+    toast('삭제했어요'); uplBadgeRefresh();
+  }
+  upl.files = upl.files.filter(x => x.id !== id); uplRenderFiles();
+}
 const fmtMB = n => (n / 1048576).toFixed(1) + ' MB';
 /* 마진 구간별 세트 예산 자동 기입 (2026-11-11 사용자 요청) — 세트명의 마진 숫자(천 원 단위, 상품명_…_마진_YYMMDD_test) 기준:
    2.5만 미만 15,000 · 4만 미만 20,000 · 5.5만 미만 25,000 · 6.5만 미만 30,000 · 7.5만 미만 35,000 · 그 이상 40,000 (2026-11-11 4만↑ 구간 세분). 직접 고친 칸(budgetSet)은 그대로, 마진 숫자가 없으면 기본 일예산 */

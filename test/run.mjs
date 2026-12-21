@@ -1185,6 +1185,21 @@ await (async () => {
   assert.equal(g('dnrbCan')('budget'), true);
   n++; console.log('  ✓ 계정 전환(12/8): 저장 키 분리 · 일본은 Meta 읽기·소재 등록·광고 만들기만 acct=jp로 · 예산/복사/그 밖의 쓰기 차단 · 배포 전 서버엔 쓰기를 안 보냄');
 })();
+/* 광고 업로드 줄의 X (12/21): 등록 소재는 등록까지 지우고, 방금 고른 파일·이미 광고가 된 줄은 목록에서만 뺀다. 취소·실패면 줄이 남는다 */
+await (async () => {
+  const upl = g('upl'), del = g('uplDelFile'), keep = upl.files, sent = [];
+  const mk = () => { upl.files = [{ id: 'a', creative_id: 'c1', name: '등록 소재', status: '' }, { id: 'b', file: {}, name: '방금 고른 파일', status: '' }, { id: 'c', creative_id: 'c3', result: { ad_id: '1' }, name: '광고 된 줄', status: '' }]; };
+  let ok = true;
+  ctx.fetch = async (url, init) => { sent.push(((init && init.method) || 'GET') + ' ' + String(url).split('?')[1] + ' ' + ((init && init.body) || '')); return { ok, status: ok ? 200 : 500, text: async () => ok ? '{"ok":true,"deleted":1,"rows":[]}' : '{"error":"서버 오류"}' }; };
+  try {
+    mk(); await del('b'); await del('c'); assert.equal(sent.filter(x => /creative_del/.test(x)).length, 0); assert.deepEqual(upl.files.map(f => f.id), ['a']);
+    ctx.confirm = () => false; await del('a'); assert.equal(upl.files.length, 1); assert.equal(sent.filter(x => /creative_del/.test(x)).length, 0);   // 취소
+    ctx.confirm = () => true; ok = false; await del('a'); assert.equal(upl.files.length, 1);                                                          // 서버 실패 → 줄 유지
+    ok = true; await del('a'); assert.equal(upl.files.length, 0);
+    const d = sent.filter(x => /creative_del/.test(x)); assert.equal(d.length, 2); assert.ok(d[1].startsWith('POST action=creative_del') && d[1].includes('"id":"c1"'));
+  } finally { upl.files = keep; ctx.confirm = () => true; }
+  n++; console.log('  ✓ 광고 업로드 X(12/21): 등록 소재는 확인 후 등록까지 삭제 · 고른 파일·광고 된 줄은 목록에서만 · 취소·실패면 그대로');
+})();
 
 test('bydateStaleAt: 서버가 받아 둔 것을 줬을 때만 한국 시각으로', () => {
   const f = g('bydateStaleAt');
