@@ -504,16 +504,57 @@ async function regListProductPick(id, name) {
 }
 function regListText(id) {
   const r = reg.list.find(x => x.id === id); if (!r) return;
-  textModalOpen(`광고 문구 — ${r.file_name}`, r.text || { message: '', title: '', description: '', link: r.url || '', cta: 'LEARN_MORE' }, async t => {
-    try {
-      const res = await uplCall({ action: 'creative_save' }, { id, text: t, url: t.link, apply_product: true });
-      Object.assign(r, res.row);
-      if (r.product_no) { for (const o of reg.list) if (o.product_no === r.product_no && o.status === 'registered' && o.id !== id) o.text = { ...t, link: o.url || t.link }; regCopies.delete(r.product_no); }
-      regRenderList(); toast(res.applied ? `문구를 저장했어요 — 같은 상품 대기 소재 ${res.applied}개와 상품 고정 문구도 함께` : '문구를 저장했어요');
-    }
-    catch (e) { toast('저장 실패: ' + e.message); }
-  });
+  textModalOpen(`광고 문구 — ${r.file_name}`, r.text || { message: '', title: '', description: '', link: r.url || '', cta: 'LEARN_MORE' },
+    t => regAdTextCan(r) && dnrbCan('upload') ? regAdTextAsk(r, t) : regListTextSave(r, t));   // 이미 광고가 된 줄은 Meta 광고에도 반영할지 묻는다 (12/22)
 }
+async function regListTextSave(r, t) {   // 대시보드 기록만 — 같은 상품 대기 소재·상품 고정 문구도 함께 (Meta 광고는 그대로)
+  try {
+    const res = await uplCall({ action: 'creative_save' }, { id: r.id, text: t, url: t.link, apply_product: true });
+    Object.assign(r, res.row);
+    if (r.product_no) { for (const o of reg.list) if (o.product_no === r.product_no && o.status === 'registered' && o.id !== r.id) o.text = { ...t, link: o.url || t.link }; regCopies.delete(r.product_no); }
+    regRenderList(); toast(res.applied ? `문구를 저장했어요 — 같은 상품 대기 소재 ${res.applied}개와 상품 고정 문구도 함께` : '문구를 저장했어요');
+  }
+  catch (e) { toast('저장 실패: ' + e.message); }
+}
+/* 이미 만든 광고의 문구 바꾸기 (2026-12-22 사용자 요청) — 문구 창 [적용] 뒤 확인 창(#ad-text-modal): 같은 상품 광고 전부(기본) 또는 이 광고만, PIN.
+   서버 ad_text가 광고 하나씩 새 소재로 갈아 끼운다(다시 심사·좋아요 0부터). 광고마다 한 번씩 불러 진행 수를 보여 주고, PIN이 틀리면 바로 멈춘다(5회 잠금 방지) */
+const AD_TEXT = { row: null, text: null, busy: false };
+const regAdTextCan = o => o.status === 'ad_created' && !!o.ad_id && !(o.media && o.media.type === 'ig_post');   // 인스타 게시물 광고는 문구가 게시물 것이라 못 바꾼다
+const regAdTextTargets = (list, r, all) => all && r.product_no ? list.filter(o => o.product_no === r.product_no && regAdTextCan(o)) : [r];
+function regAdTextAsk(r, t) {
+  Object.assign(AD_TEXT, { row: r, text: t, busy: false });
+  $('at-pin').value = pinGet() || ''; $('at-all').checked = true; $('at-msg').textContent = '';
+  regAdTextRender(); $('ad-text-modal').classList.add('show');
+}
+function regAdTextRender() {
+  const r = AD_TEXT.row; if (!r) return;
+  const n = regAdTextTargets(reg.list, r, true).length, pick = regAdTextTargets(reg.list, r, $('at-all').checked).length;
+  $('at-name').textContent = r.file_name + (r.product_name ? ` · ${r.product_name}` : '');
+  $('at-all-wrap').style.display = n > 1 ? 'flex' : 'none';
+  $('at-all-label').textContent = `같은 상품 광고 ${n}개 전부에 적용 (끄면 이 광고 1개만)`;
+  $('at-run').textContent = `Meta 광고 ${pick}개에 반영`;
+  $('at-run').disabled = $('at-save').disabled = $('at-all').disabled = AD_TEXT.busy;
+}
+async function regAdTextRun() {
+  const r = AD_TEXT.row, t = AD_TEXT.text, pin = $('at-pin').value.trim(), msg = $('at-msg');
+  if (AD_TEXT.busy || !r) return;
+  if (!pin) { toast('PIN을 입력하세요'); return; }
+  const targets = regAdTextTargets(reg.list, r, $('at-all').checked);
+  AD_TEXT.busy = true; regAdTextRender(); msg.style.color = '#374151';
+  let ok = 0, same = 0; const failed = [];
+  for (let i = 0; i < targets.length; i++) {
+    const o = targets[i], text = { ...t, link: o === r ? t.link : (o.url || t.link) };
+    msg.textContent = `Meta 광고에 반영 중… ${i + 1} / ${targets.length}`;
+    try { const res = await uplCall({ action: 'ad_text' }, { id: o.id, text, pin }); o.text = text; if (res.same) same++; else ok++; }
+    catch (e) { failed.push(`${o.file_name} — ${e.message}`); if (/PIN/.test(e.message)) break; }
+  }
+  AD_TEXT.busy = false; regAdTextRender(); regRenderList();
+  if (ok || same) { pinSet(pin); if (typeof workLog === 'object') workLog.ev = null; }
+  const done = `광고 ${ok}개의 문구를 바꿨어요${same ? ` (이미 같은 문구 ${same}개는 그대로)` : ''}`;
+  if (failed.length) { msg.style.color = '#dc2626'; msg.textContent = `${ok || same ? done + '\n' : ''}실패 ${failed.length}개${targets.length - ok - same - failed.length ? ` · 안 한 것 ${targets.length - ok - same - failed.length}개` : ''}\n${failed.slice(0, 5).join('\n')}`; return; }
+  closeModal('ad-text-modal'); toast(ok ? done + ' — Meta가 다시 심사해요' : '이미 같은 문구라 바꾼 게 없어요');
+}
+function regAdTextSaveOnly() { if (AD_TEXT.busy || !AD_TEXT.row) return; closeModal('ad-text-modal'); regListTextSave(AD_TEXT.row, AD_TEXT.text); }
 async function regListDel(id) {
   const name = ((reg.list || []).find(x => x.id === id) || {}).file_name || '';
   if (!confirm(`'${name}' 등록을 삭제할까요? (Meta 보관함의 파일은 남아요)`)) return;

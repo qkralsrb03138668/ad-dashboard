@@ -564,7 +564,7 @@ async function uplRun() {
 /* ═══ 작업 내역 (2026-09-14 사용자 요청) — 새 저장소 없이 creatives(등록·광고 생성) + product_copy(문구 저장) 기록을 시간순으로.
    소재 업로드 탭 = 전체 종류, 광고 업로드 탭 = 광고 생성만 기본. 삭제는 기록이 안 남아 표시 불가(컬럼 추가 시 확장) ═══ */
 const workLog = { ev: null, period: 7, kind: 'all', who: 'all', loading: false };
-const WL_KIND = { reg: '등록', ad: '광고 생성', copy: '문구 저장', ai: '문구 AI 생성' };
+const WL_KIND = { reg: '등록', ad: '광고 생성', adtext: '광고 문구 변경', copy: '문구 저장', ai: '문구 AI 생성' };
 const wlWho = w => w || '—';   // who는 이미 whoName으로 이름/아이디 정리됨
 const wlWhen = iso => { const d = new Date(iso); if (isNaN(d)) return ''; const k = new Date(d.getTime() + 9 * 3600e3); return `${k.getUTCMonth() + 1}/${k.getUTCDate()} ${String(k.getUTCHours()).padStart(2, '0')}:${String(k.getUTCMinutes()).padStart(2, '0')}`; };
 async function workLogOpen(tab) {
@@ -579,6 +579,7 @@ async function workLogOpen(tab) {
         const base = { name: r.file_name || r.core_name || '', prod: r.product_name || '', no: r.product_no };
         ev.push({ ...base, t: r.created_at, who: whoName(r.created_by_name, r.created_by_email), kind: 'reg' });
         if (r.ad_created_at) ev.push({ ...base, t: r.ad_created_at, who: whoName(r.ad_created_by_name, r.ad_created_by), kind: 'ad', adId: r.ad_id });
+        if (r.text && r.text.changed_at) ev.push({ ...base, t: r.text.changed_at, who: whoName(r.text.changed_by, r.text.changed_by), kind: 'adtext', adId: r.ad_id });   // 이미 만든 광고의 문구 바꾸기(12/22) — 광고마다 마지막 1건
       }
       const nos = [...new Set(rows.map(r => r.product_no).filter(Boolean))];
       if (nos.length) {   // 문구 저장 기록 — 상품별 최신 1건(product_copy는 상품당 1행)

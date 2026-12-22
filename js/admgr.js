@@ -137,7 +137,7 @@ async function sbCall(fn, params, payload, _retried) {
 }
 const SB_HTTP_MSG = { 401: '로그인이 필요해요 (세션 만료 — 새로고침 후 다시 로그인)', 403: '권한이 없어요 (관리자만)', 413: '보내는 데이터가 너무 커요 (서버 한도 초과)', 429: '요청이 너무 잦아요 — 잠시 후 다시 시도' };
 const ACCT_READ = ['hierarchy', 'usage', 'creatives', 'preview', 'adstats', 'adcopy', 'targeting', 'hourlystats', 'mycre'];   // 일본 계정에서 부르는 Meta 읽기 (서버 JP_ACTIONS 안)
-const ACCT_UP = ['status', 'creatives_list', 'aliases', 'jp_products', 'video_src', 'video_status', 'media_urls', 'image', 'video_start', 'video_chunk', 'video_finish', 'creative_add', 'creative_save', 'creative_del', 'model', 'diagnose', 'validate', 'verify', 'create'];   // 일본 계정에서 부르는 소재 등록·광고 만들기 (서버 meta-upload JP_ACTIONS와 같은 목록)
+const ACCT_UP = ['status', 'creatives_list', 'aliases', 'jp_products', 'video_src', 'video_status', 'media_urls', 'image', 'video_start', 'video_chunk', 'video_finish', 'creative_add', 'creative_save', 'creative_del', 'model', 'diagnose', 'validate', 'verify', 'create', 'ad_text'];   // 일본 계정에서 부르는 소재 등록·광고 만들기 (서버 meta-upload JP_ACTIONS와 같은 목록)
 function metaGet(params) { return sbCall('meta-ads', params); }
 function metaPost(params, payload) { return sbCall('meta-ads', params, payload); }
 /* meta-budget 함수 (예산 쓰기) — 읽기 함수와 분리된 별도 엔드포인트 */

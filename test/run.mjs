@@ -1200,6 +1200,27 @@ await (async () => {
   } finally { upl.files = keep; ctx.confirm = () => true; }
   n++; console.log('  ✓ 광고 업로드 X(12/21): 등록 소재는 확인 후 등록까지 삭제 · 고른 파일·광고 된 줄은 목록에서만 · 취소·실패면 그대로');
 })();
+/* 이미 만든 광고의 문구 바꾸기 (12/22): 같은 상품의 광고가 된 줄만(대기·인스타 게시물·다른 상품 제외), 광고마다 한 번씩, PIN이 틀리면 바로 멈춤 */
+await (async () => {
+  const reg = g('reg'), targets = g('regAdTextTargets'), AT = g('AD_TEXT'), run = g('regAdTextRun'), keep = reg.list, sent = [];
+  const row = (id, o) => ({ id, file_name: id + '.mp4', product_no: 7, status: 'ad_created', ad_id: '1' + id, url: 'https://x/p', media: { type: 'video' }, ...o });
+  const A = row('a'), B = row('b'), list = [A, B, row('c', { status: 'registered', ad_id: null }), row('d', { media: { type: 'ig_post' } }), row('e', { product_no: 8 })];
+  assert.equal(targets(list, A, true).map(r => r.id).join(), 'a,b'); assert.equal(targets(list, A, false).map(r => r.id).join(), 'a');
+  assert.deepEqual(targets(list, { ...A, product_no: null }, true).length, 1);   // 상품을 모르면 그 광고만
+  let pinBad = false;
+  ctx.fetch = async (url, init) => { sent.push(String(url).split('?')[1] + ' ' + init.body); return pinBad ? { ok: false, status: 403, text: async () => '{"error":"PIN이 올바르지 않습니다 (남은 시도 4회)"}' } : { ok: true, status: 200, text: async () => '{"ok":true}' }; };
+  const t = { message: '새 문구', title: '', description: '', link: 'https://x/new', cta: 'LEARN_MORE' };
+  try {
+    reg.list = list; els['at-pin'] = { value: '1234' }; els['at-all'] = { checked: true };
+    Object.assign(AT, { row: A, text: t, busy: false }); pinBad = true; await run();
+    assert.equal(sent.length, 1); assert.equal(A.text, undefined);                       // PIN 오류 → 두 번째 광고는 안 보냄, 기록도 그대로
+    pinBad = false; sent.length = 0; Object.assign(AT, { row: A, text: t, busy: false }); await run();
+    assert.equal(sent.length, 2); assert.ok(sent.every(x => x.startsWith('action=ad_text ') && x.includes('"pin":"1234"')));
+    assert.ok(sent[0].includes('"id":"a"') && sent[0].includes('https://x/new') && sent[1].includes('"id":"b"') && sent[1].includes('"link":"https://x/p"'));   // 누른 광고는 고친 링크, 나머지는 자기 링크
+    assert.equal(A.text.message, '새 문구'); assert.equal(B.text.link, 'https://x/p');
+  } finally { reg.list = keep; delete els['at-pin']; delete els['at-all']; vm.runInContext("pinSet(null)", ctx); }
+  n++; console.log('  ✓ 광고 문구 바꾸기(12/22): 같은 상품의 광고 된 줄만 · 광고마다 한 번씩 PIN과 함께 · PIN 오류면 바로 멈춤');
+})();
 
 test('bydateStaleAt: 서버가 받아 둔 것을 줬을 때만 한국 시각으로', () => {
   const f = g('bydateStaleAt');

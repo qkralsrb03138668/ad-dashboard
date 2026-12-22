@@ -21,6 +21,7 @@
 //   POST ?action=creative_add  { file_name, kind, core_name, product_no, product_name, url, text, media }
 //   POST ?action=creative_save { id, product_no, product_name, url, text, file_name }
 //   POST ?action=creative_del  { id }      (registered 상태만)
+//   POST ?action=ad_text       { id, text, validate?, pin }  이미 만든 광고의 문구 바꾸기 — 새 소재를 만들어 광고에 갈아 끼움 (validate는 PIN 없이 검사만)
 //   PIN: create/verify 만 WRITE_PIN. image/video_*·creative_* 는 로그인 역할(마케터/관리자)로 충분 (등록 PIN 폐지 2026-09-11)
 //
 // 보안: DASH_KEY + 매 쓰기 요청 PIN(WRITE_PIN, meta-budget과 동일 규칙: 15분 5회 잠금) + 일예산 상한 300,000원.
@@ -39,7 +40,7 @@ const env = (k: string) => Deno.env.get(k) ?? "";
 const act = (a: string) => a.startsWith("act_") ? a : `act_${a}`;
 const ACCOUNT = act(env("META_AD_ACCOUNT_ID"));
 const JP_ACTIONS = ["status", "creatives_list", "aliases", "jp_products", "video_src", "video_status", "media_urls", "image", "video_start", "video_chunk", "video_finish", "creative_add", "creative_save", "creative_del",
-  "model", "diagnose", "validate", "verify", "create"];   // 일본 계정에 열어 둔 액션 — 소재 등록 + 광고 만들기(2026-12-08). ACCOUNT를 직접 쓰는 나머지(복사·상품 CBO·끌올·묶기)는 여기 없다
+  "model", "diagnose", "validate", "verify", "create", "ad_text"];   // 일본 계정에 열어 둔 액션 — 소재 등록 + 광고 만들기(2026-12-08). ACCOUNT를 직접 쓰는 나머지(복사·상품 CBO·끌올·묶기)는 여기 없다
 const JP_SHOP = 4;   // 카페24 일본몰 shop_no (jp.danarobe.com)
 type Rec = Record<string, unknown>;
 
@@ -163,6 +164,15 @@ async function createAdset(model: Rec, name: string, budget: number, status: str
   return String(r.id);
 }
 
+async function freshThumb(media: Rec): Promise<void> {   // 영상 썸네일 주소를 새로 받는다 (create·ad_text 공용). 못 받으면 저장된 주소 그대로
+  if (media.type !== "video") return;
+  try {
+    const t = await graph(`${media.video_id}/thumbnails`, { params: { fields: "uri,is_preferred" } });
+    const list = (t.data ?? []) as Rec[];
+    const fresh = String((list.find((x) => x.is_preferred) ?? list[0])?.uri ?? "");
+    if (fresh) media.thumbnail_url = fresh;
+  } catch { /* 저장된 URL로 진행 */ }
+}
 async function createCreative(model: Rec, name: string, media: Rec, text: Rec, validate = false, acc = ACCOUNT): Promise<string> {
   const cre = model.creative as Rec;
   const cta = { type: String(text.cta || "LEARN_MORE"), value: { link: String(text.link) } };
@@ -226,10 +236,10 @@ async function handle(req: Request): Promise<Response> {
     const me = await getAuth(req); if (!me) return json({ error: "로그인이 필요합니다" }, 401);
     if (me.perms) {   // SSO 사용자: 워크스페이스 세부 권한. 미디어 업로드(image/video_*)는 소재 등록에도 필요하므로 creative 권한으로도 허용
       const media = ["image", "video_start", "video_chunk", "video_finish"].includes(action);
-      const need = ({ create: "upload", validate: "upload", diagnose: "upload", verify: "upload", ad_copy: "upload", campaign_copy: "upload", adset_repost: "upload", ad_recreate: "upload", product_merge: "upload", adset_rename: "upload", marker_sync: "upload", creative_add: "creative", creative_save: "creative", creative_del: "delete" } as Record<string, "upload" | "creative" | "delete">)[action];
+      const need = ({ create: "upload", ad_text: "upload", validate: "upload", diagnose: "upload", verify: "upload", ad_copy: "upload", campaign_copy: "upload", adset_repost: "upload", ad_recreate: "upload", product_merge: "upload", adset_rename: "upload", marker_sync: "upload", creative_add: "creative", creative_save: "creative", creative_del: "delete" } as Record<string, "upload" | "creative" | "delete">)[action];
       if (media && !canAct(me, "upload") && !canAct(me, "creative")) return denyAct("upload");
       if (need && !canAct(me, need)) return denyAct(need);
-    } else if (["create", "validate", "diagnose", "verify", "ad_copy", "campaign_copy", "adset_repost", "ad_recreate", "product_merge", "adset_rename", "marker_sync"].includes(action) && me.role !== "admin") return json({ error: "권한이 없습니다 (관리자만)" }, 403);
+    } else if (["create", "ad_text", "validate", "diagnose", "verify", "ad_copy", "campaign_copy", "adset_repost", "ad_recreate", "product_merge", "adset_rename", "marker_sync"].includes(action) && me.role !== "admin") return json({ error: "권한이 없습니다 (관리자만)" }, 403);
 
     if (action === "status") return json({ token_set: !!env("META_WRITE_TOKEN"), pin_set: !!env("WRITE_PIN"), account: A });
     if (action === "model") return json(await modelOf(url.searchParams.get("ad_id") ?? ""));
@@ -342,7 +352,7 @@ async function handle(req: Request): Promise<Response> {
     const CREATIVE_ACTIONS = ["creative_add", "creative_save", "creative_del"];
     const COPY_ACTIONS = ["ad_copy", "adset_rename", "marker_sync", "ig_media"];   // ig_media = 인스타 게시물 목록 읽기(쓰기 아님)   // 광고 복사·세트 이름 표시 (2026-09-16) — 예산 변경이 아니라 PIN 없이 로그인 역할로
     // 미디어 업로드·소재 기록은 로그인 역할(마케터/관리자)만으로 허용 — 등록 PIN 폐지(2026-09-11 사용자 요청). PIN은 광고 생성(create/verify)에만.
-    const dryRepost = (action === "adset_repost" || action === "ad_recreate" || action === "product_merge") && body.validate === true;   // 지난 소재: Meta validate_only로 세트 설정만 검사 — 아무것도 안 만들어서 PIN 없이 (2026-10-27)
+    const dryRepost = (action === "adset_repost" || action === "ad_recreate" || action === "product_merge" || action === "ad_text") && body.validate === true;   // 지난 소재: Meta validate_only로 세트 설정만 검사 — 아무것도 안 만들어서 PIN 없이 (2026-10-27)
     if (!CREATIVE_ACTIONS.includes(action) && !MEDIA_ACTIONS.includes(action) && !COPY_ACTIONS.includes(action) && action !== "media_urls" && !dryRepost) {   // media_urls = 미리보기 주소 읽기(쓰기 아님) — PIN 없이
       const pinErr = await checkPin(body.pin);
       if (pinErr) return json({ error: pinErr }, 403);
@@ -743,6 +753,36 @@ async function handle(req: Request): Promise<Response> {
       return json({ ok: r.success !== false });
     }
 
+    /* 이미 만든 광고의 문구 바꾸기 (2026-12-22 사용자 요청 — 일본어 문구를 새 규칙으로 다시 쓴 뒤 17개 광고를 손으로 고쳐야 했음).
+       Meta는 소재의 문구만 고칠 수 없어서, 그 광고 자신을 모델로 읽어 같은 미디어·페이지·인스타·강화옵션으로 새 소재를 만들고 광고에 갈아 끼운다.
+       세트·예산·켜짐 상태는 안 건드린다. 광고는 다시 심사에 들어가고 좋아요·댓글은 새 게시물이라 0부터. validate:true면 Meta 검사만(PIN 없이) */
+    if (action === "ad_text") {
+      const id = String(body.id ?? ""); if (!/^[0-9a-f-]{36}$/.test(id)) return json({ error: "id 필요" }, 400);
+      const r0 = await dbRest(`creatives?id=eq.${id}${acct ? mallQ : ""}&select=id,status,ad_id,text`);
+      const row = r0.ok ? ((await r0.json()) as Rec[])[0] : null;
+      if (!row || row.status !== "ad_created" || !row.ad_id) return json({ error: "광고가 만들어진 소재만 문구를 바꿀 수 있어요" }, 400);
+      const model = await modelOf(String(row.ad_id));   // 계정 확인 포함 — 일본 화면에서 국내 광고(또는 반대)는 여기서 거절
+      const cre = model.creative as Rec, old = model.text as Rec, media = model.media ? { ...(model.media as Rec) } : null;
+      if (cre.from_post || cre.dynamic || !media || !cre.page_id) return json({ error: "이 광고는 문구를 바꿀 수 없어요 (인스타 게시물·다이내믹 광고이거나 소재를 읽지 못함) — Meta 광고 관리자에서 고쳐 주세요" }, 400);
+      const t = (body.text ?? {}) as Rec;
+      const text: Rec = { message: stripLeadNotes(String(t.message ?? "")), title: String(t.title ?? ""), description: String(t.description ?? ""),
+        link: String(t.link ?? "").startsWith("http") ? String(t.link) : String(old.link ?? ""), cta: String(t.cta || old.cta || "LEARN_MORE") };
+      if (!String(text.message).trim()) return json({ error: "본문이 비어 있어요" }, 400);
+      if (NOTE_RE.test(String(text.message))) return json({ error: "문구에 AI 안내문이 섞여 있어요 — '권한·근거로 썼습니다' 같은 문장을 지우고 다시 시도하세요" }, 400);
+      if (!String(text.link).startsWith("http")) return json({ error: "웹사이트 URL이 필요합니다" }, 400);
+      const same = ["message", "title", "description", "link", "cta"].every((k) => String(text[k] ?? "") === String(old[k] ?? ""));
+      const validate = body.validate === true;
+      if (same) return json({ ok: true, same: true, ad_id: row.ad_id });   // 이미 같은 문구 — 다시 심사에 넣지 않는다
+      await freshThumb(media);
+      const creative_id = await createCreative(model, String((model.ad as Rec).name ?? "").slice(0, 200), media, text, validate, A);
+      if (validate) return json({ ok: true, validated: true, ad_id: row.ad_id });
+      await graph(String(row.ad_id), { method: "POST", params: { creative: JSON.stringify({ creative_id }) } });
+      await dbRest(`api_cache?cache_key=eq.${encodeURIComponent(`upload:model:v6:${row.ad_id}`)}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }).catch(() => {});   // 방금 바꾼 문구가 '지금 문구'로 읽히게
+      // ponytail: 바꾼 기록은 소재 행의 text에 마지막 1건만(changed_at·changed_by) — 이력 전체가 필요하면 표를 따로
+      await dbRest(`creatives?id=eq.${id}${acct ? mallQ : ""}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ text: { ...text, changed_at: new Date().toISOString(), changed_by: me.name || me.email || null } }) }).catch(() => {});
+      return json({ ok: true, ad_id: row.ad_id, creative_id, old_creative_id: cre.id ?? null });
+    }
     if (action === "create") {
       const model = await modelOf(String(body.model_ad_id ?? ""));
       const name = String(body.name ?? "").normalize("NFC").trim().slice(0, 200);   // 맥 파일명 자모 분리(NFD) → 정상 한글. 소재 등록 경로에서 깨진 채 들어오던 것 차단 (2026-09-15)
@@ -769,14 +809,7 @@ async function handle(req: Request): Promise<Response> {
 
       /* 영상 썸네일은 Meta CDN의 서명 URL이라 며칠 지나면 만료된다 — 등록해 둔 소재를 나중에 광고로 만들 때 '읽어들일 수 없는 이미지' 오류(2026-09-28 실사례, 9/22 등록분).
          생성 직전에 영상의 썸네일 목록을 다시 받아 새 URL로 바꾼다. 못 받으면 저장된 것으로 시도 */
-      if (media.type === "video") {
-        try {
-          const t = await graph(`${media.video_id}/thumbnails`, { params: { fields: "uri,is_preferred" } });
-          const list = (t.data ?? []) as Rec[];
-          const fresh = String((list.find((x) => x.is_preferred) ?? list[0])?.uri ?? "");
-          if (fresh) media.thumbnail_url = fresh;
-        } catch { /* 저장된 URL로 진행 */ }
-      }
+      await freshThumb(media);
       if (acct && media.type === "ig_post") return json({ error: "일본 계정은 아직 인스타 게시물로 광고를 만들 수 없어요" }, 400);
       const adset_id = await createAdset(model, name, budget, status, false, A);
       const creative_id = await createCreative(model, name, media, text, false, A);
