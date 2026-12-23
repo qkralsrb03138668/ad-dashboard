@@ -127,6 +127,7 @@ function admgrMoreMenu(ev) {
     ${admgrMobile() && admgr.view === 'set' && admgrCfg() && !admgr.demo && !ACCT ? `<div class="ag-menu-sep">만든 사람</div>${admgrMakerMenuItems()}` : ''}
     ${admgrMobile() && !ACCT ? `<div class="ag-menu-sep">다른 탭</div>${agItem('fa-flask', '테스트 소재', "admgrSetView('test')")}${agItem('fa-power-off', 'OFF 광고', "admgrSetView('offad')")}${agItem('fa-star', '베스트', "admgrSetView('best')")}${agItem('fa-ranking-star', '상품 보드', "admgrSetView('board')")}` : ''}
     ${admgrCfg() && !admgr.demo && w.st && w.st.allowed && dnrbCan('budget') && admgrRestoreOn() ? agItem('fa-rotate-left', '예산 되돌리기 예약', 'admgrRestoreModal()', `${ADMGR_RESTORE.label} 예산으로 · 오늘 ${ADMGR_RESTORE.at.slice(11)} 자동 반영 (PIN)`) : ''}
+    ${admgrCfg() && !admgr.demo && !ACCT && w.st && w.st.allowed && dnrbCan('budget') && admgrHolidayOn() ? agItem('fa-umbrella-beach', '연휴 예산', 'admgrHolidayModal()', '12/24~27 세트별로 낮추기 · 연휴 뒤 되돌리기 (게시는 PIN)') : ''}
     ${npend ? agItem('fa-list', `예약 목록 (${npend})`, 'admgrMidList()', '걸어 둔 시각 예약') : ''}
     ${admgrCfg() && !admgr.demo && !ACCT && dnrbCan('upload') && admgrCopySets().length ? agItem('fa-arrow-up-from-bracket', `끌올 사본 정리 (${admgrCopySets().length})`, 'admgrRepostModal()', '" - 사본" 붙은 세트·광고 이름을 소재 업로드 규칙으로') : ''}
     ${admgrCfg() && !admgr.demo && !ACCT && dnrbCan('upload') ? agItem('fa-clock-rotate-left', '지난 소재 찾기', 'admgrPastModal()', '상품명으로 작년부터 돈 소재 중 효율 좋은 것 → 새 세트로 켜서 다시 테스트 (PIN)') : ''}
@@ -393,6 +394,64 @@ async function admgrRestoreSchedule() {
       <div style="font-size:.72rem;color:#9ca3af;margin-top:6px;">취소는 ⋯ 메뉴 › 예약 목록에서 (전부 취소 가능)</div></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="btn-ghost" onclick="admgrMidList()">예약 목록 보기</button><button class="btn-analyze" onclick="closeModal('admgr-budget-modal')">닫기</button></div>`;
   renderAdmgr(true);
+}
+/* 연휴 예산 (2026-12-23 사용자 요청): 성탄 연휴 12/24~27 동안 세트별로 낮췄다가 되돌린다 — 합계 약 −20%.
+   낮추기: 지난 7일(12/16~22) ROAS 450% 미만이던 27개(weak)는 절반 · 그 밖은 크기별(4.5만 미만 −30% · 4.5~10만 −14% · 10만↑·CBO 그대로). 누르는 때의 예산으로 계산한다.
+   낮추기 전 예산은 공유 상태 holiday_budget에 저장 → 되돌리기는 지금 예산이 낮춘 값 그대로인 켜진 세트만(연휴 중 손으로 바꾼 세트·꺼진 세트는 건너뜀).
+   창은 예산 되돌리기 것(.restore-ck · admgrRestoreSum · admgrRestoreDraft)을 그대로 쓴다 — 임시 저장 → 상단 [게시].
+   ponytail: 날짜·비율·weak 고정 일회용 — 신정에 또 쓰면 이 상수만 바꾼다. until이 지나면 메뉴에서 사라짐 */
+const ADMGR_HOLIDAY = { until: '2026-12-30T00:00:00+09:00', label: '12/24~27', key: 'holiday_budget',
+  weak: new Set('120249976548550775 120249962196330775 120249962191980775 120249924100990775 120249924053970775 120249924050600775 120249923977410775 120249923945860775 120249905727540775 120249892494330775 120249892475450775 120249892393640775 120249792665310775 120249780625310775 120249703147190775 120249665994110775 120249604537060775 120249596483360775 120249558103900775 120249454760950775 120249454757990775 120249391516790775 120249339055730775 120249297582740775 120249272638300775 120249272638290775 120248674841360775'.split(' ')) };
+const admgrHolidayOn = () => Date.now() < Date.parse(ADMGR_HOLIDAY.until);
+const admgrHolidayTo = (b, weak) => { const p = weak ? .5 : b < 45000 ? .7 : b < 100000 ? .86 : 1; return p === 1 ? b : Math.min(b, Math.max(5000, Math.round(b * p / 1000) * 1000)); };   // 순수 — 1,000원 단위 · 5,000원 밑으로는 안 내림
+function admgrHolidayCalc(camps, saved, weak = ADMGR_HOLIDAY.weak) {   // 순수 — { cut: 낮출 줄, back: 되돌릴 줄, changed: 낮춘 뒤 손으로 바뀐 세트 수 }. saved = { 세트 id: [낮추기 전, 낮춘 값] }
+  const cut = [], back = []; let changed = 0;
+  for (const c of camps) { if (c.status !== 'ACTIVE' || c.budget > 0) continue;   // CBO는 그대로
+    for (const s of (c.adsets || [])) { if (s.status !== 'ACTIVE' || !(s.budget > 0)) continue;
+      const sv = saved && saved[s.id], isWeak = weak.has(s.id);
+      if (sv && s.budget === sv[1]) { back.push({ id: s.id, name: s.name, level: 'adset', from: s.budget, to: sv[0], tag: '' }); continue; }   // 이미 낮춘 세트 — 또 낮추지 않는다
+      if (sv && s.budget !== sv[0]) { changed++; continue; }   // 낮춘 뒤 손으로 바꾼 세트 — 낮추기·되돌리기 둘 다 안 건드림
+      const to = admgrHolidayTo(s.budget, isWeak);
+      if (to !== s.budget) cut.push({ id: s.id, name: s.name, level: 'adset', from: s.budget, to, tag: isWeak ? '지난 7일 450% 미만 · 절반' : s.budget < 45000 ? '4.5만 미만 · −30%' : '4.5~10만 · −14%' }); } }
+  const by = (a, b) => b.from - a.from;
+  return { cut: cut.sort((a, b) => (a.tag[0] === '지' ? 0 : 1) - (b.tag[0] === '지' ? 0 : 1) || by(a, b)), back: back.sort(by), changed };
+}
+let admgrHolidaySaved = null;   // { data: { sets }, ver } — 창을 열 때마다 서버에서 다시 받는다
+async function admgrHolidayModal(mode) {
+  $('abm-title').textContent = `연휴 예산 (${ADMGR_HOLIDAY.label})`; $('abm-sub').style.display = 'none';
+  $('abm-body').innerHTML = '<div style="font-size:.85rem;padding:8px 0;"><i class="fa-solid fa-spinner fa-spin"></i> 낮추기 전 예산 기록을 확인하는 중…</div>'; $('admgr-budget-modal').classList.add('show');
+  try { const r = await sbCall('client-log', { action: 'state_get', key: ADMGR_HOLIDAY.key }); admgrHolidaySaved = { data: (r && r.data) || { sets: {} }, ver: (r && r.ver) || null }; }
+  catch (e) { $('abm-body').innerHTML = `<div class="empty-state" style="padding:20px;"><p>낮추기 전 예산 기록을 받지 못했어요 — 잠시 뒤 다시 눌러주세요.<br/><span style="font-size:.72rem;color:#9ca3af;">${esc(e.message)}</span></p></div>`; return; }
+  const C = admgrHolidayCalc(admgrRows().camps, admgrHolidaySaved.data.sets || {}), max = (admgr.write.st && admgr.write.st.max_budget) || 300000;
+  const m = mode || (C.back.length > C.cut.length ? 'back' : 'cut'), R = admgrRestoreRows = C[m];
+  const tab = (k, label) => `<button class="btn-ghost" style="flex:1;justify-content:center;${m === k ? 'background:#eef0ff;border-color:#a5b4fc;color:#3730a3;font-weight:800;' : ''}" onclick="admgrHolidayModal('${k}')">${label}</button>`;
+  const row = r => { const over = r.to > max, d = r.to - r.from;
+    return `<tr><td><input type="checkbox" class="restore-ck" data-id="${esc(r.id)}" ${over ? 'disabled' : 'checked'} onchange="admgrRestoreSum()" /></td>
+      <td class="name-cell" style="text-align:left;">${esc(r.name)}${r.tag ? ` <span class="status-badge ${r.tag[0] === '지' ? 'badge-red' : 'badge-yellow'}" style="font-size:.6rem;">${r.tag}</span>` : ''}${over ? ` <span class="status-badge badge-red" style="font-size:.6rem;">상한 ${comma(max)}원 초과 — 직접 변경</span>` : ''}</td>
+      <td style="white-space:nowrap;">${comma(r.from)}</td><td style="white-space:nowrap;font-weight:800;">${comma(r.to)}</td>
+      <td style="white-space:nowrap;font-weight:700;color:${d > 0 ? '#15803d' : '#b91c1c'};">${d > 0 ? '+' : ''}${comma(d)}</td></tr>`; };
+  $('abm-body').innerHTML = `<div style="display:flex;gap:8px;margin-bottom:8px;">${tab('cut', `낮추기 (${C.cut.length})`)}${tab('back', `연휴 전 예산으로 되돌리기 (${C.back.length})`)}</div>
+    <div style="font-size:.74rem;color:#4b5563;line-height:1.6;margin-bottom:8px;">${m === 'cut'
+      ? '<b>켜진</b> 세트를 지금 예산 기준으로 낮춰요 — 지난 7일 450% 미만이던 세트는 절반, 4.5만 미만은 −30%, 4.5~10만은 −14%. 10만 이상 세트와 CBO는 그대로 둬요. 빼고 싶은 세트는 체크를 푸세요.<br/>낮추기 전 예산은 서버에 저장해 두고, 되돌릴 때 그 값으로 돌아가요. 이미 낮춘 세트는 여기에 다시 안 떠요.'
+      : '지금 예산이 <b>낮춘 값 그대로</b>인 켜진 세트만 낮추기 전 예산으로 되돌려요. 꺼진 세트는 건드리지 않아요.'}${C.changed ? `<br/>낮춘 뒤 예산을 직접 바꾼 세트 <b>${C.changed}개</b>는 건드리지 않아요.` : ''}<br/><b>임시 저장에 넣은 뒤 상단 [게시]</b>를 누르면 바뀌어요 (PIN).</div>
+    ${R.length ? `<div id="restore-sum" style="font-size:.78rem;font-weight:700;color:#1e1b4b;background:#f5f6ff;border-radius:8px;padding:8px 10px;margin-bottom:8px;"></div>
+    <div class="table-wrap" style="max-height:48vh;overflow:auto;"><table style="font-size:.76rem;">
+      <thead><tr><th></th><th style="text-align:left;">세트</th><th>지금</th><th>${m === 'cut' ? '낮출 예산' : '돌아갈 예산'}</th><th>차이</th></tr></thead><tbody>${R.map(row).join('')}</tbody></table></div>`
+      : `<div class="empty-state" style="padding:20px;"><p>${m === 'cut' ? '낮출 세트가 없어요 — 이미 다 낮췄어요.' : '되돌릴 세트가 없어요 — 아직 낮추지 않았거나 이미 다 되돌렸어요.'}</p></div>`}
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
+      <button class="btn-ghost" onclick="closeModal('admgr-budget-modal')">닫기</button>
+      ${R.length ? `<button class="btn-analyze" id="holiday-go" onclick="${m === 'cut' ? 'admgrHolidayCutDraft()' : 'admgrRestoreDraft()'}"><i class="fa-solid fa-floppy-disk"></i> 임시 저장에 넣기 (게시하면 바로 반영)</button>` : ''}</div>`;
+  if (R.length) admgrRestoreSum();
+}
+async function admgrHolidayCutDraft() {   // 낮추기 — 낮추기 전 예산을 서버에 먼저 저장하고(실패하면 멈춤 — 되돌릴 값이 없어지니까) 임시 저장에 넣는다
+  const ids = new Set([...document.querySelectorAll('.restore-ck:checked')].map(el => el.dataset.id)), T = admgrRestoreRows.filter(r => ids.has(r.id));
+  if (!T.length) { toast('체크한 세트가 없어요'); return; }
+  const S = admgrHolidaySaved, sets = { ...((S.data && S.data.sets) || {}) }; for (const r of T) sets[r.id] = [r.from, r.to];
+  const btn = $('holiday-go'); if (btn) btn.disabled = true;
+  try { const r = await sbCall('client-log', { action: 'state_set' }, { key: ADMGR_HOLIDAY.key, base: S.ver, data: { sets, at: new Date().toISOString() } });
+    if (!r || r.conflict || !r.ver) throw new Error(r && r.conflict ? '다른 곳에서 먼저 저장했어요 — 창을 다시 열어 주세요' : '저장 응답이 없어요'); }
+  catch (e) { if (btn) btn.disabled = false; toast(`낮추기 전 예산을 저장하지 못했어요 — ${e.message}`); return; }
+  admgrRestoreDraft();
 }
 async function admgrMidCancel(pid) {
   if (!admgr.write.pin) { toast('먼저 PIN 인증을 해주세요'); return; }

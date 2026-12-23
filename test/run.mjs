@@ -1035,6 +1035,27 @@ test('admgrRestoreCalc: 기준 시각 뒤 첫 변경의 옛 예산으로 — 켜
   assert.equal(J.map(r => `${r.id}:${r.to}:${r.base || ''}:${r.off ? 'off' : ''}`).join(' '), 'a:108000:90000: e:15000::off');
 });
 
+test('admgrHolidayCalc: 약한 세트 절반·크기별 감액·큰 세트와 CBO 그대로, 이미 낮춘 세트는 되돌리기 줄로·손으로 바꾼 세트는 건드리지 않음', () => {
+  assert.equal([[100000, true], [9000, true], [20000, false], [44000, false], [45000, false], [60000, false], [100000, false], [6000, false], [3000, true]].map(([b, w]) => g('admgrHolidayTo')(b, w)).join(' '),
+    '50000 5000 14000 31000 39000 52000 100000 5000 3000');   // 5,000원 밑으로 안 내림 · 이미 그보다 작으면 그대로(올리지 않음)
+  const camps = [
+    { id: 'c1', status: 'ACTIVE', budget: 0, adsets: [
+      { id: 'w', name: 'W', status: 'ACTIVE', budget: 80000 },     // 약한 세트: 절반
+      { id: 's', name: 'S', status: 'ACTIVE', budget: 20000 },     // 4.5만 미만: −30%
+      { id: 'm', name: 'M', status: 'ACTIVE', budget: 60000 },     // 4.5~10만: −14%
+      { id: 'L', name: 'L', status: 'ACTIVE', budget: 250000 },    // 10만 이상: 그대로
+      { id: 'off', name: 'O', status: 'PAUSED', budget: 20000 },   // 꺼짐: 제외
+      { id: 'done', name: 'D', status: 'ACTIVE', budget: 14000 },  // 이미 낮춤(2만 → 1.4만): 되돌리기 줄
+      { id: 'hand', name: 'H', status: 'ACTIVE', budget: 30000 },  // 낮춘 뒤 손으로 3만: 건드리지 않음
+      { id: 'fail', name: 'F', status: 'ACTIVE', budget: 20000 } ] },   // 저장만 되고 게시 실패(아직 2만): 다시 낮출 줄
+    { id: 'c2', status: 'ACTIVE', budget: 150000, adsets: [{ id: 'x', name: 'X', status: 'ACTIVE', budget: 0 }] },   // CBO: 그대로
+    { id: 'c3', status: 'PAUSED', budget: 0, adsets: [{ id: 'y', name: 'Y', status: 'ACTIVE', budget: 20000 }] } ];  // 캠페인 꺼짐: 제외
+  const C = ctx.admgrHolidayCalc(camps, { done: [20000, 14000], hand: [20000, 14000], fail: [20000, 14000] }, new Set(['w']));
+  assert.equal(C.cut.map(r => `${r.id}:${r.from}>${r.to}`).join(' '), 'w:80000>40000 m:60000>52000 s:20000>14000 fail:20000>14000');
+  assert.equal(C.back.map(r => `${r.id}:${r.from}>${r.to}`).join(' '), 'done:14000>20000');
+  assert.equal(C.changed, 1);
+});
+
 test('판정에서 빼는 날: 깨끗한 날 n개·이어진 범위 묶기·창에 걸리는지', () => {
   const skip = ['2026-11-11', '2026-11-12'];
   assert.equal(ctx.admgrCleanDays(7, '2026-11-13', skip).join(' '), '2026-11-04 2026-11-05 2026-11-06 2026-11-07 2026-11-08 2026-11-09 2026-11-10');
