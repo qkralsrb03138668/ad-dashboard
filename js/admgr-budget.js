@@ -402,7 +402,7 @@ async function admgrRestoreSchedule() {
    ponytail: 날짜·비율·weak 고정 일회용 — 신정에 또 쓰면 이 상수만 바꾼다. until이 지나면 메뉴에서 사라짐 */
 const ADMGR_HOLIDAY = { until: '2026-12-30T00:00:00+09:00', label: '12/24~27', key: 'holiday_budget',
   weak: new Set('120249976548550775 120249962196330775 120249962191980775 120249924100990775 120249924053970775 120249924050600775 120249923977410775 120249923945860775 120249905727540775 120249892494330775 120249892475450775 120249892393640775 120249792665310775 120249780625310775 120249703147190775 120249665994110775 120249604537060775 120249596483360775 120249558103900775 120249454760950775 120249454757990775 120249391516790775 120249339055730775 120249297582740775 120249272638300775 120249272638290775 120248674841360775'.split(' ')) };
-const admgrHolidayOn = () => Date.now() < Date.parse(ADMGR_HOLIDAY.until);
+const admgrHolidayOn = (extra = 0) => Date.now() < Date.parse(ADMGR_HOLIDAY.until) + extra * 864e5;   // extra: 메뉴가 사라진 뒤에도 기록을 며칠 더 읽을 때 (되돌린 뒤 3일 쉼 예외)
 const admgrHolidayTo = (b, weak) => { const p = weak ? .5 : b < 45000 ? .7 : b < 100000 ? .86 : 1; return p === 1 ? b : Math.min(b, Math.max(5000, Math.round(b * p / 1000) * 1000)); };   // 순수 — 1,000원 단위 · 5,000원 밑으로는 안 내림
 function admgrHolidayCalc(camps, saved, weak = ADMGR_HOLIDAY.weak) {   // 순수 — { cut: 낮출 줄, back: 되돌릴 줄, changed: 낮춘 뒤 손으로 바뀐 세트 수 }. saved = { 세트 id: [낮추기 전, 낮춘 값] }
   const cut = [], back = []; let changed = 0;
@@ -422,6 +422,7 @@ async function admgrHolidayModal(mode) {
   $('abm-body').innerHTML = '<div style="font-size:.85rem;padding:8px 0;"><i class="fa-solid fa-spinner fa-spin"></i> 낮추기 전 예산 기록을 확인하는 중…</div>'; $('admgr-budget-modal').classList.add('show');
   try { const r = await sbCall('client-log', { action: 'state_get', key: ADMGR_HOLIDAY.key }); admgrHolidaySaved = { data: (r && r.data) || { sets: {} }, ver: (r && r.ver) || null }; }
   catch (e) { $('abm-body').innerHTML = `<div class="empty-state" style="padding:20px;"><p>낮추기 전 예산 기록을 받지 못했어요 — 잠시 뒤 다시 눌러주세요.<br/><span style="font-size:.72rem;color:#9ca3af;">${esc(e.message)}</span></p></div>`; return; }
+  if (typeof admgrAlert !== 'undefined') admgrAlert.holiday = admgrHolidaySaved.data.sets || {};
   const C = admgrHolidayCalc(admgrRows().camps, admgrHolidaySaved.data.sets || {}), max = (admgr.write.st && admgr.write.st.max_budget) || 300000;
   const m = mode || (C.back.length > C.cut.length ? 'back' : 'cut'), R = admgrRestoreRows = C[m];
   const tab = (k, label) => `<button class="btn-ghost" style="flex:1;justify-content:center;${m === k ? 'background:#eef0ff;border-color:#a5b4fc;color:#3730a3;font-weight:800;' : ''}" onclick="admgrHolidayModal('${k}')">${label}</button>`;
@@ -451,6 +452,7 @@ async function admgrHolidayCutDraft() {   // 낮추기 — 낮추기 전 예산�
   try { const r = await sbCall('client-log', { action: 'state_set' }, { key: ADMGR_HOLIDAY.key, base: S.ver, data: { sets, at: new Date().toISOString() } });
     if (!r || r.conflict || !r.ver) throw new Error(r && r.conflict ? '다른 곳에서 먼저 저장했어요 — 창을 다시 열어 주세요' : '저장 응답이 없어요'); }
   catch (e) { if (btn) btn.disabled = false; toast(`낮추기 전 예산을 저장하지 못했어요 — ${e.message}`); return; }
+  if (typeof admgrAlert !== 'undefined') admgrAlert.holiday = sets;
   admgrRestoreDraft();
 }
 async function admgrMidCancel(pid) {

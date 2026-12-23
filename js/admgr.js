@@ -1516,7 +1516,13 @@ function admgrHist7(r, withToday = false) {   // 어제까지 7일(알림판 h7)
 function admgrHistMoved(r, dir, back = 2) {   // Meta 예산 이력(알림판 adjHist)에 최근 3일 안 세트 예산 변경 — dir 1 증액 · -1 감액
   const H = typeof admgrAlert !== 'undefined' && admgrAlert.adjHist; if (!H) return false;
   const from = todayStr(-back), day = t => new Date(new Date(t).getTime() + 9 * 3600e3).toISOString().slice(0, 10);
-  return H.some(e => e.level === 'adset' && e.object_id === r.id && e.old_value > 0 && e.new_value > 0 && (e.new_value - e.old_value) * dir > 0 && day(e.time) >= from);
+  return H.some(e => e.level === 'adset' && e.object_id === r.id && e.old_value > 0 && e.new_value > 0 && (e.new_value - e.old_value) * dir > 0 && day(e.time) >= from && !(dir > 0 && admgrHolidayBackEv(e)));
+}
+/* 연휴 예산 되돌리기(낮춘 값 → 낮추기 전 값)는 증액이 아니다 — '올린 뒤 3일 쉼'에서 뺀다 (2026-12-23 사용자 승인).
+   안 빼면 12/27 밤에 되돌린 세트 170여 개가 12/28·29 당일 증액 후보에서 통째로 빠진다. 기록은 admgrAlert.holiday = { 세트 id: [낮추기 전, 낮춘 값] } (admgr-budget.js 연휴 예산) */
+function admgrHolidayBackEv(e) {
+  const h = typeof admgrAlert !== 'undefined' && admgrAlert.holiday, v = h && h[e.object_id];
+  return !!v && Math.round(e.old_value) === v[1] && Math.round(e.new_value) === v[0];
 }
 const admgrUpRecent = r => admgrFastRecent(r) || admgrHistMoved(r, 1);   // 최근 3일 안에 올린 적 — 대시보드 기록(fast_boost) 또는 Meta 예산 이력
 /* 최근 3일 안에 줄인 적(절반·되돌리기 포함) → 당일 증액 후보에서 뺌 (2026-11-05 사용자 요청): 7일 규칙이 줄인 세트를 이틀 뒤 당일 구매로 다시 올리는 왕복이 11/2~11/5에 3건

@@ -394,7 +394,9 @@ const admgrSoftHtml = f => f ? `<div style="font-size:.66rem;color:#b45309;line-
 async function admgrAdjEnsure() {   // 최근 10일 예산 변경 이력 (감액 날짜 → 대기·재확인)
   const A = admgrAlert; if (admgr.demo || !admgrCfg() || A.adjLoading || (A.adjHist && Date.now() - A.adjHistAt < 30 * 60000) || Date.now() - (A.adjFailAt || 0) < 5 * 60000) return;
   A.adjLoading = true;
-  try { const [r, L] = await Promise.all([metaGet({ action: 'budgethistory', start_date: todayStr(-ADMGR_ADJ.back), end_date: todayStr(0) }), sbCall('client-log', { action: 'state_get', key: 'prod_drop_log' }).catch(() => null)]);
+  try { const [r, L, HB] = await Promise.all([metaGet({ action: 'budgethistory', start_date: todayStr(-ADMGR_ADJ.back), end_date: todayStr(0) }), sbCall('client-log', { action: 'state_get', key: 'prod_drop_log' }).catch(() => null),
+      typeof admgrHolidayOn === 'function' && admgrHolidayOn(3) ? sbCall('client-log', { action: 'state_get', key: ADMGR_HOLIDAY.key }).catch(() => null) : null]);   // 연휴 예산 기록 — 되돌리기를 '올린 적'에서 빼려고 (admgrHolidayBackEv)
+    if (HB && HB.data && HB.data.sets) A.holiday = HB.data.sets;
     A.adjHist = [...(r.events || []), ...(A.adjLocal || [])]; A.adjHistAt = Date.now(); A.adjFailAt = 0; A.dropLog = (L && L.data) || { items: {} }; A.dropLogVer = (L && L.ver) || null; renderAdmgr(true); }
   catch (e) { A.adjFailAt = Date.now(); }
   A.adjLoading = false;

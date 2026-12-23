@@ -1054,6 +1054,12 @@ test('admgrHolidayCalc: 약한 세트 절반·크기별 감액·큰 세트와 CB
   assert.equal(C.cut.map(r => `${r.id}:${r.from}>${r.to}`).join(' '), 'w:80000>40000 m:60000>52000 s:20000>14000 fail:20000>14000');
   assert.equal(C.back.map(r => `${r.id}:${r.from}>${r.to}`).join(' '), 'done:14000>20000');
   assert.equal(C.changed, 1);
+  // 되돌리기(낮춘 값 → 낮추기 전 값)는 '올린 적'이 아니다 — 다른 값으로 올린 건 그대로 '올린 적'
+  const A = g('admgrAlert'), keepH = A.adjHist, keepHol = A.holiday, now = new Date().toISOString(), ev = (id, o, n) => ({ time: now, level: 'adset', object_id: id, old_value: o, new_value: n });
+  A.adjHist = [ev('done', 14000, 20000), ev('hand', 14000, 30000), ev('s', 20000, 14000)]; A.holiday = { done: [20000, 14000], hand: [20000, 14000], s: [20000, 14000] };
+  assert.equal(['done', 'hand', 's'].map(id => `${ctx.admgrHistMoved({ id }, 1)}/${ctx.admgrHistMoved({ id }, -1)}`).join(' '), 'false/false true/false false/true');
+  A.holiday = null; assert.equal(ctx.admgrHistMoved({ id: 'done' }, 1), true, '기록이 없으면 평소대로 올린 적');
+  A.adjHist = keepH; A.holiday = keepHol;
 });
 
 test('판정에서 빼는 날: 깨끗한 날 n개·이어진 범위 묶기·창에 걸리는지', () => {
